@@ -1,0 +1,31 @@
+"""Index every clip in a folder with ffprobe.
+
+    python scripts/index_clips.py --clips <clip folder>
+"""
+
+import argparse
+from collections import Counter
+from pathlib import Path
+
+from kfd.frames import index_clips, write_index
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--clips", type=Path, required=True)
+    ap.add_argument("--out", type=Path, default=Path("data/clip_index.csv"))
+    args = ap.parse_args()
+
+    infos = index_clips(args.clips)
+    write_index(infos, args.out)
+    res = Counter(f"{c.width}x{c.height}" for c in infos)
+    print(f"indexed {len(infos)} clips -> {args.out.resolve()}")
+    print("resolutions:", dict(res.most_common()))
+    if infos:
+        print("date range:", infos[0].recorded, "->", infos[-1].recorded)
+        durs = sorted(c.duration for c in infos)
+        print(f"duration min/median/max: {durs[0]:.1f}/{durs[len(durs)//2]:.1f}/{durs[-1]:.1f} s")
+
+
+if __name__ == "__main__":
+    main()
