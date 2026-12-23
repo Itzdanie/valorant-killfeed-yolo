@@ -36,8 +36,9 @@ pip install -e .
 pytest                             # 33 tests: boxes, label format, clip-split leaks, Roboflow import, events
 ```
 
-The trained weights are in the OneDrive folder (see [Data and models](#data-and-models)). Put
-`runC_best.pt` at `runs/runC_rare_ft/weights/best.pt`, or pass `--weights`.
+Download the trained weights,
+[runC_best.pt](https://github.com/Itzdanie/valorant-killfeed-yolo/releases/download/v1.0/runC_best.pt)
+(5.5 MB), and save them as `runs/runC_rare_ft/weights/best.pt`, or pass the path with `--weights`.
 
 ### One frame
 
