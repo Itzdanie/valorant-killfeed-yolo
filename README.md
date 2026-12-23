@@ -1,6 +1,10 @@
 # Valorant kill-feed detector
 
-My ECEN 4433 final project, Fall 2026.
+Turns Valorant clips into a searchable list of kills. I trained the detector on synthetic images
+first, then on real frames I corrected by hand. On clips it had never seen it reaches 0.98 mAP50 and
+finds all 38 events I listed by hand, plus one that never happened.
+
+This was my solo final project for ECEN 4433 at Oklahoma State, fall 2026.
 
 One Ultralytics YOLO26n model finds every piece of each row in Valorant's top-right kill feed:
 agent portraits, weapon and ability icons, the headshot and wallbang icons, the kill-streak
@@ -13,10 +17,10 @@ team kills) across the frames of a clip.
 *A held-out test frame (never used for training or tuning). Top to bottom: Sage revives
 Reyna; Sage kills Reyna with a Vandal (headshot); I (Clove) kill Raze with a Vandal (headshot).*
 
-My own work here is a fork of a kill-feed generator that also outputs boxes, a pipeline that
-composites those rows onto my own gameplay frames, a real kill-feed dataset I corrected by hand,
-and the logic that turns detections into events. On top of that I compare synthetic-only
-training against fine-tuning on real data, on held-out real clips.
+The kill-feed generator started as someone else's project (see [Credits](#credits)); I changed it to
+output boxes too. My part is that change, the pipeline that pastes its rows onto my own gameplay
+frames, the real dataset, and the logic that turns detections into events. I also compare training
+on synthetic images alone against fine-tuning on real ones.
 
 ## Quickstart
 
@@ -122,7 +126,7 @@ training or for picking thresholds.
 
 Precision and recall are at the confidence that gives each model its best mean F1; mAP50
 doesn't depend on a threshold. Run A has no `special_revive` class, so the 3 revive boxes are
-left out of its scores. The rare rows are where Run C earns its keep: recall on Blade Storm goes
+left out of its scores. Run C helps most on the rare rows: recall on Blade Storm goes
 0 → 0.82, Headhunter 0 → 0.93, Hunter's Fury 0 → 0.70 and spike 0.71 → 1.00. Agents, common
 weapons, `headshot`, `wallbang` and `me_row` sit at mAP50 0.98–1.00 for every run.
 `scripts/eval_detection.py` writes the full per-class numbers.
