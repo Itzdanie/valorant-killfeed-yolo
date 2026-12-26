@@ -108,3 +108,67 @@ def test_same_row_reappearing_lower_is_new_event():
               (9, [fr(kind="revive", y=20), fr(y=65)])]
     ev = track(frames, gap=3)
     assert [(e.t, e.kind) for e in ev] == [(3, "kill"), (7, "revive"), (9, "kill")]
+
+
+def test_parse_row_ignores_left_assist_portraits():
+    # Assist portraits sit to the left of the killer portrait; killer must be the agent right before the weapon icon.
+    dets = [
+        Det("agent_chamber", 0.85, 420, 100, 452, 128),  # assist 1 (far left)
+        Det("agent_sova", 0.82, 456, 100, 488, 128),     # assist 2
+        Det("agent_omen", 0.94, 505, 95, 579, 135),      # actual killer
+        Det("weapon_classic", 0.92, 702, 105, 736, 125),
+        Det("headshot", 0.90, 769, 103, 796, 127),
+        Det("agent_astra", 0.96, 932, 95, 990, 135),     # victim
+    ]
+    (r,) = parse_frame(dets)
+    assert r.killer == "agent_omen"
+    assert r.victim == "agent_astra"
+    assert r.icon == "weapon_classic"
+
+
+def test_side_colours_reads_compressed_green_ally_bar_and_no_icon_fallback():
+    # Real 720p Discord-compressed Valorant ally bars have HSV around [68, 74, 176] (H=64..79, S=54..85),
+    # which previously fell outside team_hues (H>=80, S>=90) and yielded kteam=None or false teamkill.
+    import cv2
+    crop = np.zeros((160, 1024, 3), dtype=np.uint8)
+    # Paint compressed green-teal ally bar on left (HSV [68, 74, 176]) and red enemy bar on right (HSV [176, 145, 205])
+    ally_rgb = cv2.cvtColor(np.uint8([[[68, 74, 176]]]), cv2.COLOR_HSV2RGB)[0, 0]
+    enemy_rgb = cv2.cvtColor(np.uint8([[[176, 145, 205]]]), cv2.COLOR_HSV2RGB)[0, 0]
+    crop[40:80, 460:760] = ally_rgb
+    crop[40:80, 760:1000] = enemy_rgb
+
+    dets_with_icon = [
+        Det("agent_sova", 0.94, 461, 40, 535, 80),
+        Det("weapon_vandal", 0.95, 663, 48, 753, 72),
+        Det("headshot", 0.90, 777, 48, 804, 72),
+        Det("agent_sova", 0.93, 927, 40, 1000, 80),
+    ]
+    (r1,) = parse_frame(dets_with_icon, crop)
+    assert r1.kind == "kill"
+    assert r1.killer_team == "ally"
+
+    # Even when the weapon icon is missed on that frame (mids == []), fallback strip sampling must read both bars!
+    dets_no_icon = [
+        Det("agent_sova", 0.94, 461, 40, 535, 80),
+        Det("agent_sova", 0.93, 927, 40, 1000, 80),
+    ]
+    (r2,) = parse_frame(dets_no_icon, crop)
+    assert r2.kind == "kill"
+    assert r2.killer_team == "ally"
+
+
+def test_track_consensus_collapses_one_frame_killer_and_teamkill_flickers():
+    # Banner appears behind FPS graph on frame 1 (misread killer + missing icon), then scrolls up cleanly for 3 frames.
+    frames = [
+        (345, [fr(killer="agent_killjoy", victim="agent_jett", icon=None, kind="kill", y=196, conf=0.55)]),
+        (346, [fr(killer="agent_neon", victim="agent_jett", icon="ability_overdrive", kind="kill", y=150, conf=0.95)]),
+        (347, [fr(killer="agent_neon", victim="agent_jett", icon="ability_overdrive", kind="teamkill", y=104, conf=0.90)]),
+        (348, [fr(killer="agent_neon", victim="agent_jett", icon="ability_overdrive", kind="kill", y=58, conf=0.96)]),
+    ]
+    ev = track(frames, gap=3)
+    assert len(ev) == 1
+    assert ev[0].killer == "agent_neon"
+    assert ev[0].victim == "agent_jett"
+    assert ev[0].icon == "ability_overdrive"
+    assert ev[0].kind == "kill"
+    assert ev[0].frames == 4
