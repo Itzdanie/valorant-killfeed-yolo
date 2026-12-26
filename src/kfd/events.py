@@ -12,11 +12,15 @@ from statistics import median
 import cv2
 import numpy as np
 
+from kfd.assists import assist_scores, guess_killer, pick_assists, pick_killer, plate_team
 from kfd.feed_activity import team_hues
 
 AGENT, NUMERAL = "agent_", "numeral_"
 KILL_ICON_PREFIXES = ("weapon_", "ability_", "special_")
 REVIVE = "special_revive"
+ROW_S = 4.5  # a row stays on screen at least this long
+HIDDEN_S = 5.0  # longest a row can be hidden and still be the same row
+HIDDEN_MAX_AGE_S = 8.0
 
 
 @dataclass
@@ -55,6 +59,9 @@ class FeedRow:
     y: float = 0.0
     conf: float = 0.0
     dets: list[Det] = field(default_factory=list, repr=False)
+    assists: np.ndarray | None = field(default=None, repr=False)  # scores from kfd.assists; None = not readable
+    guess: dict[str, float] | None = field(default=None, repr=False)  # killer not detected: how well each agent fits
+    guess_team: str | None = None
 
     @property
     def environment(self) -> bool:
@@ -77,6 +84,7 @@ class Event:
     multikill: int = 1
     frames: int = 1
     y_last: float = 0.0
+    assists: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -219,6 +227,11 @@ def parse_row(row: list[Det], me_boxes: Sequence[Det] = (), crop: np.ndarray | N
     kteam = vteam = None
     if crop is not None:
         kteam, vteam = side_colours(crop, row, killer, victim)
+        gun = icon is not None and icon.startswith("weapon_")
+        self_death = killer is not None and victim is not None and killer.cls == victim.cls and not gun
+        # Coloured light shows through the name bars but not the portraits, so those settle an odd reading.
+        if killer is not None and not self_death and (kteam == vteam):
+            kteam = plate_team(crop, (killer.x0, killer.y0, killer.x1, killer.y1), killer.cls) or kteam
     if revive:
         kind = "revive"
     elif kteam is not None and kteam == vteam:
@@ -229,11 +242,21 @@ def parse_row(row: list[Det], me_boxes: Sequence[Det] = (), crop: np.ndarray | N
         kteam = "enemy" if vteam == "ally" else "ally"
     if is_me:
         kteam = "ally" if killer is not None else kteam
+    assists = guess = guess_team = None
+    if crop is not None and killer is not None and (kind == "kill" or (kind == "teamkill" and self_death)):
+        assists = assist_scores(crop, (killer.x0, killer.y0, killer.x1, killer.y1), killer.cls, kteam)
+    elif crop is not None and killer is None and victim is not None and vteam and gun:
+        # Nobody dies to a gun without a killer: the portrait is covered.
+        team = "enemy" if vteam == "ally" else "ally"
+        found = guess_killer(crop, y, min(d.x0 for d in mid_indicators), team)
+        if found is not None:
+            guess, box = found
+            guess_team, assists = team, assist_scores(crop, box, max(guess, key=guess.get), team)
     return FeedRow(
         killer=killer.cls if killer else None, victim=victim.cls if victim else None, icon=icon,
         headshot=any(d.cls == "headshot" for d in between), wallbang=any(d.cls == "wallbang" for d in between),
         numeral=numeral, is_me=is_me, kind=kind, killer_team=kteam, y=y,
-        conf=float(np.mean([d.conf for d in row])), dets=row)
+        conf=float(np.mean([d.conf for d in row])), dets=row, assists=assists, guess=guess, guess_team=guess_team)
 
 
 def parse_frame(dets: Sequence[Det], crop: np.ndarray | None = None) -> list[FeedRow]:
@@ -283,6 +306,8 @@ def track(frames: Iterable[tuple[float, list[FeedRow]]], gap: float = 3.0,
     open_: list[Event] = []
     # Per-event majority-vote tallies (stored outside Event so asdict/to_dict stays clean)
     votes_by_id: dict[int, dict[str, tuple[Counter[str], dict[str, float]]]] = {}
+    sightings: dict[int, list[FeedRow]] = {}
+    seen_at: dict[int, list[tuple[float, float]]] = {}
 
     def _vote(ev_id: int, field_name: str, val: str | None, weight: float) -> None:
         if val is None:
@@ -292,13 +317,20 @@ def track(frames: Iterable[tuple[float, list[FeedRow]]], gap: float = 3.0,
         csum[val] = csum.get(val, 0.0) + max(0.01, float(weight))
 
     for t, rows in frames:
-        open_ = [e for e in open_ if t - e.t_last <= gap]
+        open_ = [e for e in open_ if t - e.t_last <= HIDDEN_S]
         used: set[int] = set()
         for r in rows:
             # Prefer exact (killer, victim, kind) match first; fall back to flicker-tolerant banner match
-            match = next((e for e in open_ if id(e) not in used and _same_event(e, r, y_tol, strict=True)), None)
+            recent = [e for e in open_ if id(e) not in used and t - e.t_last <= gap]
+            match = next((e for e in recent if _same_event(e, r, y_tol, strict=True)), None)
             if match is None:
-                match = next((e for e in open_ if id(e) not in used and _same_event(e, r, y_tol, strict=False)), None)
+                match = next((e for e in recent if _same_event(e, r, y_tol, strict=False)), None)
+            if match is None:
+                # the end-of-match banner can hide a row for longer than the gap; only the very same row comes back
+                match = next((e for e in open_ if id(e) not in used and t - e.t <= HIDDEN_MAX_AGE_S
+                              and (e.killer_team, e.icon) == (r.killer_team, r.icon) and _same_event(e, r, y_tol)
+                              and not any(x.kind == "revive" and x.victim == r.victim and x.t >= e.t for x in events)),
+                             None)
             if match is None:
                 match = Event(t=t, t_last=t, killer=r.killer, victim=r.victim, icon=r.icon, kind=r.kind,
                               headshot=r.headshot, wallbang=r.wallbang, is_me=r.is_me,
@@ -326,12 +358,67 @@ def track(frames: Iterable[tuple[float, list[FeedRow]]], gap: float = 3.0,
             match.kind = _consensus(*votes_by_id[ev_id]["kind"], fallback=match.kind) or match.kind
             match.killer_team = _consensus(*votes_by_id[ev_id]["killer_team"], fallback=match.killer_team)
             match.icon = _consensus(*votes_by_id[ev_id]["icon"], fallback=match.icon)
+            sightings.setdefault(ev_id, []).append(r)
+            seen_at.setdefault(ev_id, []).append((t, r.y))
             match.headshot |= r.headshot
             match.wallbang |= r.wallbang
             match.is_me |= r.is_me
             match.numeral = match.numeral or r.numeral
+    clear = {id(e) for e in events if any(_read_clearly(r) for r in sightings[id(e)])}
+    events = _drop_misreads(events, seen_at, clear, y_tol)
+    for e in events:
+        rows_ = sightings[id(e)]
+        if e.killer is None and e.kind == "kill":
+            e.killer = pick_killer([r.guess for r in rows_ if r.guess])
+        if e.killer is not None:
+            for r in rows_:
+                _vote(id(e), "killer_team", r.guess_team, r.conf or 0.5)
+            e.killer_team = _consensus(*votes_by_id[id(e)]["killer_team"], fallback=e.killer_team)
+        if e.kind == "kill" or (e.kind == "teamkill" and e.killer == e.victim):
+            e.assists = pick_assists([r.assists for r in rows_ if r.assists is not None], e.killer)
     _count_multikills(events, multikill_window)
     return events
+
+
+def _read_clearly(r: FeedRow) -> bool:
+    return all(d.conf >= 0.5 for d in r.dets if d.cls in (r.killer, r.victim))
+
+
+def _drop_misreads(events: list[Event], seen_at: dict[int, list[tuple[float, float]]], clear: set[int],
+                   y_tol: float) -> list[Event]:
+    """Drop events that are really another row, read wrong while something covered it (a stats graph, a bright wall).
+
+    Rows stay up for ROW_S and only move up. So if a row by the same killer with the same gun is missing from the one
+    frame this was seen in, and this sits where it should be, it is that row. When the portraits were never read
+    clearly the names and gun prove nothing, so only the place, time and team have to fit.
+    """
+    def stands_in(x: Event, e: Event) -> bool:
+        if x.killer_team and e.killer_team and x.killer_team != e.killer_team:
+            return False
+        if id(x) in clear:
+            if x.killer != e.killer or (x.icon and e.icon and x.icon != e.icon):
+                return False
+            if (x.kind == e.kind) == (x.victim == e.victim):  # exactly one of the two was misread
+                return False
+        times = [t for t, _ in seen_at[id(x)]]
+        if any(t in times for t, _ in seen_at[id(e)]):
+            return False  # both on screen at once
+        before = [y for t, y in seen_at[id(e)] if t < times[0]]
+        after = [y for t, y in seen_at[id(e)] if t > times[-1]]
+        first, last = seen_at[id(x)][0][1], x.y_last
+        if (before and first > before[-1] + y_tol) or (after and after[0] > last + y_tol):
+            return False
+        return bool(before and after) or (x.t - e.t <= ROW_S if before else e.t - x.t <= ROW_S - 1.5)
+
+    out = []
+    for x in events:
+        brief = x.frames == 1 or (x.frames == 2 and id(x) not in clear)
+        real = next((e for e in events if e is not x and e.frames >= 2 and id(e) in clear and stands_in(x, e)), None)
+        if not brief or real is None:
+            out.append(x)
+        else:
+            real.t = min(real.t, x.t)
+    return out
 
 
 def _count_multikills(events: list[Event], window: float) -> None:

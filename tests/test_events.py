@@ -172,3 +172,88 @@ def test_track_consensus_collapses_one_frame_killer_and_teamkill_flickers():
     assert ev[0].icon == "ability_overdrive"
     assert ev[0].kind == "kill"
     assert ev[0].frames == 4
+
+
+def seq(*frames):
+    """(t, y, overrides) per sighting -> [(t, kind, victim)] of the tracked events; one kill row per frame."""
+    ev = track([(float(t), [fr(y=y, **kw)]) for t, y, kw in frames])
+    return [(e.t, e.kind, e.victim) for e in ev]
+
+
+def test_one_frame_misreads_of_a_visible_row_are_dropped():
+    omen, yoru = {"victim": "agent_omen"}, {"victim": "agent_yoru"}
+    # first sighting misread (another HUD panel lay over it): one kill, at the time it first showed up
+    assert seq((10, 196, yoru), (12, 150, omen), (13, 104, omen)) == [(10, "kill", "agent_omen")]
+    # misread in the middle
+    assert seq((10, 57, omen), (11, 57, yoru), (12, 57, omen)) == [(10, "kill", "agent_omen")]
+    # the "downed" symbol fades out over a bright wall in the row's last second
+    down = {"kind": "revive"}
+    assert seq((22, 104, down), (23, 58, down), (24, 58, down), (25, 58, down), (26, 58, {})) == [
+        (22, "revive", fr().victim)]
+
+
+def test_a_new_kill_seen_once_is_kept():
+    omen, yoru = {"victim": "agent_omen"}, {"victim": "agent_yoru"}
+    # the first row has had its ~5 s and the next kill takes its place
+    assert len(seq((10, 57, omen), (12, 57, omen), (14, 57, omen), (15, 57, yoru))) == 2
+    # it came in below, or with another gun
+    assert len(seq((10, 57, omen), (11, 57, omen), (12, 104, yoru))) == 2
+    assert len(seq((10, 57, omen), (11, 57, omen), (12, 57, {**yoru, "icon": "weapon_ghost"}))) == 2
+    # both rows on screen at once
+    ev = track([(10.0, [fr(y=57, **omen)]), (11.0, [fr(y=57, **omen), fr(y=104, **yoru)]), (12.0, [fr(y=57, **omen)])])
+    assert len(ev) == 2
+
+
+def seen_row(conf=.95, **kw):
+    r = fr(**kw)
+    r.dets = [Det(c, conf, 0, 0, 1, 1) for c in (r.killer, r.victim) if c]
+    return r
+
+
+def test_row_read_badly_under_an_overlay_is_not_an_extra_kill():
+    # the FPS graph covers the lower rows; both portraits and the gun can be wrong until the row moves up
+    bad = seen_row(.35, victim="agent_neon", y=196)
+    good = [(float(t), [seen_row(victim="agent_raze", icon="weapon_bulldog", y=104)]) for t in (11, 12, 13)]
+    (e,) = track([(10.0, [bad])] + good)
+    assert (e.t, e.victim, e.icon) == (10.0, "agent_raze", "weapon_bulldog")
+    # a clearly read row is a kill of its own, however briefly it was up
+    assert len(track([(10.0, [seen_row(victim="agent_neon", y=196)])] + good)) == 2
+    # so is a covered one that stays up, or one from the other team
+    assert len(track([(8.0, [bad]), (9.0, [bad]), (10.0, [bad])] + good)) == 2
+    assert len(track([(10.0, [seen_row(.35, victim="agent_neon", y=196, killer_team="enemy")])] + good)) == 2
+
+
+def test_row_hidden_by_the_end_of_match_banner_is_one_kill():
+    ev = track([(t, [fr(y=y)]) for t, y in ((29.0, 104), (32.0, 104), (36.0, 58))])
+    assert [e.t for e in ev] == [29.0]
+
+
+def test_only_the_very_same_row_comes_back_after_a_long_gap():
+    def after(**kw):
+        return len(track([(29.0, [fr(y=58)]), (30.0, [fr(y=58)]), (34.0, [fr(y=58, **kw)])]))
+    assert after() == 1
+    assert after(killer_team="enemy") == 2  # both teams can have the same agent
+    assert after(icon="special_fall_damage") == 2
+
+
+def test_a_revived_player_can_die_the_same_way_again():
+    rev = fr(killer="agent_sage", victim="agent_sage", icon=None, kind="revive", killer_team="enemy", y=104)
+    ev = track([(29.0, [fr()]), (30.0, [fr()]), (32.0, [rev]), (34.5, [fr()])])
+    assert [e.kind for e in ev] == ["kill", "revive", "kill"]
+    # nor is it the same row once more time has passed than a row can stay up
+    assert len(track([(20.0 + t, [fr()]) for t in (0, 2, 4, 9)])) == 2
+
+
+def test_the_victims_colour_counts_when_the_killer_is_unread():
+    # the killer's portrait was only read in the first frame and in a dark last one, which got the team wrong
+    unread = [(float(t), [fr(killer=None, killer_team=None, guess_team="enemy")]) for t in (11, 12, 13)]
+    (e,) = track([(10.0, [fr(killer_team="enemy")])] + unread + [(14.0, [fr(killer_team="ally", conf=1.0)])])
+    assert (e.killer, e.killer_team) == ("agent_jett", "enemy")
+    (e,) = track(unread)
+    assert (e.killer, e.killer_team) == (None, None)
+
+
+def test_a_wrongly_guessed_team_does_not_split_a_row():
+    first = (10.0, [fr(killer=None, killer_team=None, guess_team="ally")])
+    (e,) = track([first] + [(float(t), [fr(killer_team="enemy")]) for t in (11, 12)])
+    assert (e.t, e.killer, e.killer_team) == (10.0, "agent_jett", "enemy")

@@ -17,7 +17,7 @@ from kfd.events import detect_rows, track
 from kfd.frames import extract_every, load_crop, probe
 
 COLUMNS = ("clip", "recorded", "t", "time", "kind", "killer", "killer_team", "victim", "icon",
-           "headshot", "wallbang", "multikill", "is_me", "path")
+           "headshot", "wallbang", "multikill", "is_me", "path", "assists")
 
 
 def clip_paths(items: list[Path], pattern: str) -> list[Path]:
@@ -47,7 +47,8 @@ def clip_events(model, clip: Path, step: float, conf: float, imgsz: int) -> list
             "time": f"{int(d['t']) // 60}:{int(d['t']) % 60:02d}", "kind": d["kind"],
             "killer": short_name(d["killer"]), "killer_team": d["killer_team"] or "", "victim": short_name(d["victim"]),
             "icon": short_name(d["icon"]), "headshot": int(d["headshot"]), "wallbang": int(d["wallbang"]),
-            "multikill": d["multikill"], "is_me": int(d["is_me"]), "path": str(clip)})
+            "multikill": d["multikill"], "is_me": int(d["is_me"]), "path": str(clip),
+            "assists": " ".join(map(short_name, d["assists"]))})
     return rows
 
 

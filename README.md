@@ -2,7 +2,7 @@
 
 Turns Valorant clips into a searchable list of kills. I trained the detector on synthetic images
 first, then on real frames I corrected by hand. On clips it had never seen it reaches 0.98 mAP50 and
-finds all 38 events I listed by hand, plus one that never happened.
+finds all 38 events I listed by hand.
 
 This was my solo final project for ECEN 4433 at Oklahoma State, fall 2026.
 
@@ -33,7 +33,7 @@ python -m venv .venv
 pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 pip install -e .
-pytest                             # 33 tests: boxes, label format, clip-split leaks, Roboflow import, events
+pytest                             # 54 tests: boxes, label format, clip-split leaks, Roboflow import, events, assists
 ```
 
 Download the trained weights,
@@ -74,6 +74,16 @@ Filters: `--killer`, `--victim`, `--icon`, `--killer-team`, `--kind`, `--headsho
 kills), `--min-multikill`. It samples one frame per second, about 5 s per 30-60 s clip on my CPU.
 On the 5 event-test clips its output is identical to `eval_events.py`'s.
 
+The `assists` column doesn't come from the model, which is trained to ignore those small portraits.
+`src/kfd/assists.py` compares the pixels left of the killer with the game's agent art, averaged over
+every frame the row is up. On the four full matches I tuned it on, it read 257 of the 268 assists on
+the game's scoreboards and gave no player too many. The other 11 have no portrait in the feed. On
+two matches it had never seen it read 99 of 100; the last one happened while a menu covered the feed.
+
+It needs the game at its normal shape. In a third new match, where I switched to a stretched
+resolution for 11 minutes, it lost 12 assists and 5 kills there. Kills made while a menu covers the
+feed can't be read at all.
+
 ## How it works
 
 ![Pipeline](docs/figures/pipeline.png)
@@ -102,8 +112,9 @@ On the 5 event-test clips its output is identical to `eval_events.py`'s.
    rightmost is the victim, and the icon in between is the weapon or ability. A row is a
    `revive` if it has a revive icon, a `teamkill` if both sides share a team colour, and a
    `kill` otherwise; a victim with no killer is an environment kill. Rows are tracked across
-   frames (they can vanish for up to 3 s and only move up), and each event is timed at the first
-   frame its row appears. Multikills count kills by one player within 15 s, unless the
+   frames (they can vanish for up to 3 s, or 5 s if the very same row comes back, and only move up),
+   and each event is timed at the first frame its row appears. A row seen for one frame where
+   another row should be is that row misread, so it isn't counted. Multikills count kills by one player within 15 s, unless the
    kill-streak numeral is visible.
 
 ## Results
@@ -147,7 +158,8 @@ weapon/ability and headshot to be right.
 Run A calls all three revives kills, since it has no revive class. Runs A and B read Chamber's
 Headhunter as a Sheriff once; Run C gets it right. Run C adds one event that never happened:
 when the screen dims on death it reads one victim (Miks) as KAY/O, and the "changed" row counts
-as a new kill.
+as a new kill. The event logic now drops misreads like that one: with it, Run C scores 38 of 38 with
+nothing extra (the table is from before that change).
 
 ![Good and failure cases](docs/figures/examples_runC.png)
 
