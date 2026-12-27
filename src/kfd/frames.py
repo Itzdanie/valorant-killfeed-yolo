@@ -123,9 +123,15 @@ def crop_feed(img: Image.Image) -> Image.Image:
     return img.crop(feed_box(*img.size)).resize((CANON_W, CANON_H), Image.BILINEAR)
 
 
-def load_crop(path) -> Image.Image:
-    """Open a full gameplay frame and return its canonical RGB feed crop."""
-    return crop_feed(Image.open(path).convert("RGB"))
+def load_crop(path, stretched: bool = False) -> Image.Image:
+    """Open a full gameplay frame and return its canonical RGB feed crop.
+
+    `stretched`: the game ran at a 4:3 resolution stretched over a 16:9 screen, so squeeze the picture back first.
+    """
+    img = Image.open(path).convert("RGB")
+    if stretched:
+        img = img.resize((round(img.width * 3 / 4), img.height), Image.BILINEAR)
+    return crop_feed(img)
 
 
 def canon_row_slots() -> list[tuple[float, float]]:

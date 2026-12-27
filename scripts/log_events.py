@@ -27,7 +27,12 @@ def clip_paths(items: list[Path], pattern: str) -> list[Path]:
     return out
 
 
-def clip_events(model, clip: Path, step: float, conf: float, imgsz: int) -> list[dict]:
+def span(text: str) -> tuple[float, float]:
+    start, end = text.split("-")
+    return float(start), float(end)
+
+
+def clip_events(model, clip: Path, step: float, conf: float, imgsz: int, stretched=()) -> list[dict]:
     info = probe(clip)
     if info is None:
         print(f"skip (ffprobe failed): {clip}")
@@ -37,7 +42,7 @@ def clip_events(model, clip: Path, step: float, conf: float, imgsz: int) -> list
         per_frame = []
         for f in frames:
             t = float(f.stem.rsplit("_t", 1)[1])
-            rgb = np.asarray(load_crop(f))
+            rgb = np.asarray(load_crop(f, stretched=any(a <= t <= b for a, b in stretched)))
             per_frame.append((t, detect_rows(model, rgb, conf, imgsz)[1]))
     rows = []
     for e in track(per_frame):
@@ -73,6 +78,8 @@ def main() -> None:
     ap.add_argument("--step", type=float, default=1.0, help="seconds between sampled frames")
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--imgsz", type=int, default=1024)
+    ap.add_argument("--stretched", type=span, nargs="*", default=(), metavar="START-END",
+                    help="seconds where the game ran at a stretched 4:3 resolution, e.g. 1106-1714 (all clips)")
     q = ap.add_argument_group("filters (print matching events)")
     q.add_argument("--killer")
     q.add_argument("--victim")
@@ -91,7 +98,7 @@ def main() -> None:
         clips = clip_paths(args.clips, args.glob)
         rows = []
         for i, c in enumerate(clips, 1):
-            ev = clip_events(model, c, args.step, args.conf, args.imgsz)
+            ev = clip_events(model, c, args.step, args.conf, args.imgsz, args.stretched)
             print(f"[{i}/{len(clips)}] {c.name}: {len(ev)} events")
             rows += ev
         args.csv.parent.mkdir(parents=True, exist_ok=True)

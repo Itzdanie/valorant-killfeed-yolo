@@ -80,9 +80,9 @@ every frame the row is up. On the four full matches I tuned it on, it read 257 o
 the game's scoreboards and gave no player too many. The other 11 have no portrait in the feed. On
 two matches it had never seen it read 99 of 100; the last one happened while a menu covered the feed.
 
-It needs the game at its normal shape. In a third new match, where I switched to a stretched
-resolution for 11 minutes, it lost 12 assists and 5 kills there. Kills made while a menu covers the
-feed can't be read at all.
+If the game ran at a 4:3 resolution stretched over a 16:9 screen, pass the seconds it did with
+`--stretched 1106-1714`. In a third new match, with about 10 minutes of that, it missed 12 assists
+there without the option and 3 with it. Kills made while a menu covers the feed can't be read at all.
 
 ## How it works
 
