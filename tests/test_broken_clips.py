@@ -66,3 +66,12 @@ def test_clip_without_a_duration_is_read_to_the_end(good, tmp_path):
     assert info.duration == 0
     assert [t for t, _ in feed_crops(clip, info)] == [0, 1, 2, 3, 4, 5]
     assert len(extract_every(clip, 1.0, info.duration, tmp_path, "f")) == 6
+
+
+def test_clip_without_a_picture_size_is_unreadable(good, tmp_path):
+    """The one keyframe is cut off, so ffprobe reports 0x0; ffmpeg would invent black frames for it."""
+    ts, clip = tmp_path / "whole.ts", tmp_path / "tail.ts"
+    ffmpeg("-i", good, "-c:v", "libx264", "-g", "300", "-sc_threshold", "0", ts)
+    data = ts.read_bytes()
+    clip.write_bytes(data[len(data) // 2 // 188 * 188:])
+    assert probe(clip) is None

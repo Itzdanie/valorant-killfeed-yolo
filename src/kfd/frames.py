@@ -36,6 +36,8 @@ def probe(path: Path) -> ClipInfo | None:
     if not j.get("streams"):
         return None
     s = j["streams"][0]
+    if not (s.get("width") and s.get("height")):  # no picture could be decoded; ffmpeg would make up black frames
+        return None
     num, den = (float(x) for x in s["r_frame_rate"].split("/"))
     m = re.search(r"(\d{14})", path.stem)
     rec = datetime.strptime(m.group(1), "%Y%m%d%H%M%S").isoformat() if m else ""
