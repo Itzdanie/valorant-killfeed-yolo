@@ -75,3 +75,51 @@ def test_clip_without_a_picture_size_is_unreadable(good, tmp_path):
     data = ts.read_bytes()
     clip.write_bytes(data[len(data) // 2 // 188 * 188:])
     assert probe(clip) is None
+
+
+def test_damaged_clip_does_not_stop_the_others(good, tmp_path, scan, capsys):
+    bad = damaged(good, tmp_path / "bad.mp4", 0)
+    assert scan(bad, good).exists()
+    out = capsys.readouterr().out
+    assert f"skip (ffmpeg could not read it): {bad}" in out
+    assert "from 1 clips" in out and "skipped 1" in out
+
+
+@pytest.mark.parametrize("ffmpeg_fails", [False, True])
+def test_clip_damaged_halfway_keeps_what_was_read_and_says_so(good, tmp_path, monkeypatch, capsys, ffmpeg_fails):
+    def crops(*a):
+        yield from ((float(t), np.zeros((435, 1024, 3), np.uint8)) for t in range(3))
+        if ffmpeg_fails:
+            raise subprocess.CalledProcessError(69, "ffmpeg")
+    seen = []
+    monkeypatch.setattr(log_events, "feed_crops", crops)
+    monkeypatch.setattr(log_events, "detect_rows", lambda *a: (seen.append(1), ([], []))[1])
+    assert log_events.clip_events(None, good, 1.0, .25, 1024) == []
+    assert len(seen) == 3
+    assert "warning: only read the first 2 of 6 s" in capsys.readouterr().out
+
+
+def test_cut_off_clip_warns_and_whole_clip_does_not(good, tmp_path, scan, capsys):
+    scan(good)
+    assert "warning" not in capsys.readouterr().out
+    scan(damaged(good, tmp_path / "cut.mp4", 0.6))
+    assert "warning: only read the first" in capsys.readouterr().out
+
+
+def test_too_short_clip_is_reported(tmp_path, scan, capsys):
+    clip = tmp_path / "short.mp4"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=0.3", "-c:v", "libx264", clip)
+    with pytest.raises(SystemExit):
+        scan(clip)
+    assert f"skip (no frames; too short for --step 1): {clip}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("content", [None, b"", b"not a video"])
+def test_old_results_survive_when_nothing_could_be_read(tmp_path, scan, content):
+    clip = tmp_path / "clip.mp4"
+    if content is not None:
+        clip.write_bytes(content)
+    scan.csv.write_text("old results")
+    with pytest.raises(SystemExit, match="no clip could be read"):
+        scan(clip)
+    assert scan.csv.read_text() == "old results"
