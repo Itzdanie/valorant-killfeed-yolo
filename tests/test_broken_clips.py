@@ -123,3 +123,21 @@ def test_old_results_survive_when_nothing_could_be_read(tmp_path, scan, content)
     with pytest.raises(SystemExit, match="no clip could be read"):
         scan(clip)
     assert scan.csv.read_text() == "old results"
+
+
+def test_missing_ffmpeg_is_named(tmp_path, monkeypatch, scan):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(SystemExit, match="ffmpeg and ffprobe not found"):
+        scan(tmp_path / "clip.mp4")
+
+
+def test_missing_ffmpeg_does_not_delete_extracted_frames(tmp_path, monkeypatch):
+    pools, frames = tmp_path / "pools.json", tmp_path / "frames"
+    pools.write_text('{"pools": {"bg": []}}')
+    frames.mkdir()
+    (frames / "old.png").write_bytes(b"")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["extract_frames.py", "--pools", str(pools), "--out", str(frames)])
+    with pytest.raises(SystemExit, match="not found"):
+        script("extract_frames").main()
+    assert (frames / "old.png").exists()

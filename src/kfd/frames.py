@@ -3,6 +3,7 @@
 import csv
 import json
 import re
+import shutil
 import subprocess
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +25,13 @@ class ClipInfo:
     duration: float
     fps: float
     recorded: str  # ISO datetime from the file name
+
+
+def require_ffmpeg() -> None:
+    """Stop with a clear message if the ffmpeg tools aren't installed."""
+    missing = [tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None]
+    if missing:
+        raise SystemExit(f"{' and '.join(missing)} not found; install ffmpeg and put it on the PATH")
 
 
 def probe(path: Path) -> ClipInfo | None:
