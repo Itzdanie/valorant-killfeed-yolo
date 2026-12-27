@@ -6,15 +6,13 @@
 
 import argparse
 import csv
-import tempfile
 from pathlib import Path
-
-import numpy as np
 
 from kfd import DEFAULT_WEIGHTS
 from kfd.classes import short_name
 from kfd.events import detect_rows, track
-from kfd.frames import extract_every, load_crop, probe
+from kfd.feed_activity import may_have_rows
+from kfd.frames import feed_crops, probe
 
 COLUMNS = ("clip", "recorded", "t", "time", "kind", "killer", "killer_team", "victim", "icon",
            "headshot", "wallbang", "multikill", "is_me", "path", "assists")
@@ -37,13 +35,8 @@ def clip_events(model, clip: Path, step: float, conf: float, imgsz: int, stretch
     if info is None:
         print(f"skip (ffprobe failed): {clip}")
         return []
-    with tempfile.TemporaryDirectory() as tmp:
-        frames = extract_every(clip, step, info.duration, Path(tmp), "f")
-        per_frame = []
-        for f in frames:
-            t = float(f.stem.rsplit("_t", 1)[1])
-            rgb = np.asarray(load_crop(f, stretched=any(a <= t <= b for a, b in stretched)))
-            per_frame.append((t, detect_rows(model, rgb, conf, imgsz)[1]))
+    per_frame = [(t, detect_rows(model, rgb, conf, imgsz)[1] if may_have_rows(rgb) else [])
+                 for t, rgb in feed_crops(clip, info, step, stretched)]
     rows = []
     for e in track(per_frame):
         d = e.to_dict()

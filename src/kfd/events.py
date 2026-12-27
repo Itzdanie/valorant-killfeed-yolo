@@ -13,7 +13,8 @@ import cv2
 import numpy as np
 
 from kfd.assists import assist_scores, guess_killer, pick_assists, pick_killer, plate_team
-from kfd.feed_activity import team_hues
+from kfd.feed_activity import bar_team_hues, team_hues
+from kfd.frames import canon_row_slots
 
 AGENT, NUMERAL = "agent_", "numeral_"
 KILL_ICON_PREFIXES = ("weapon_", "ability_", "special_")
@@ -124,24 +125,10 @@ def group_rows(dets: Iterable[Det], tol_frac: float = 0.5) -> list[list[Det]]:
     return rows
 
 
-def _bar_team_hues(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Team bar colour masks tuned for compressed/semi-transparent kill-feed name strips.
-
-    720p/stream-compressed Valorant green-teal ally bars often shift to H=60..79, S=45..88
-    over map geometry, narrower than raw scenery thresholds in feed_activity.team_hues.
-    """
-    h, s, v = cv2.split(cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2HSV))
-    sat = (s >= 42) & (v >= 95)
-    teal = sat & (h >= 58) & (h <= 98)
-    red = sat & ((h <= 8) | (h >= 172))
-    yellow = sat & (h >= 24) & (h <= 36)
-    return teal, red, yellow
-
-
 def _team_of(rgb: np.ndarray) -> str | None:
     if rgb.size == 0:
         return None
-    teal, red, yellow = _bar_team_hues(rgb)
+    teal, red, yellow = bar_team_hues(rgb)
     ally, enemy = float(teal.mean() + yellow.mean()), float(red.mean())
     if max(ally, enemy) < 0.08:
         # Fallback to strict feed_activity hues for synthetic/high-saturation edge cases
@@ -260,10 +247,13 @@ def parse_row(row: list[Det], me_boxes: Sequence[Det] = (), crop: np.ndarray | N
 
 
 def parse_frame(dets: Sequence[Det], crop: np.ndarray | None = None) -> list[FeedRow]:
-    """All rows in one frame. Rows with no victim yet are still sliding in, so skip them."""
+    """All rows in one frame. Rows with no victim yet are still sliding in, so skip them.
+
+    Anything below the last slot is not the feed: the Tab scoreboard has agents and guns in a line too.
+    """
     me = [d for d in dets if d.cls == "me_row"]
     rows = [parse_row(r, me, crop) for r in group_rows(dets)]
-    return [r for r in rows if r.victim]
+    return [r for r in rows if r.victim and r.y <= canon_row_slots()[-1][1]]
 
 
 def _same_event(e: Event, r: FeedRow, y_tol: float, strict: bool = True) -> bool:

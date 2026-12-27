@@ -4,11 +4,14 @@ import csv
 import json
 import re
 import subprocess
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
 
@@ -132,6 +135,37 @@ def load_crop(path, stretched: bool = False) -> Image.Image:
     if stretched:
         img = img.resize((round(img.width * 3 / 4), img.height), Image.BILINEAR)
     return crop_feed(img)
+
+
+def feed_crops(clip, info: ClipInfo, step: float = 1.0,
+               stretched: Sequence[tuple[float, float]] = ()) -> Iterator[tuple[float, np.ndarray]]:
+    """The same frames as extract_every + load_crop, as `(time, canonical RGB feed crop)`, with no full-size PNGs.
+
+    `stretched`: spans to read as in load_crop.
+    """
+    x0, y0, x1, y1 = feed_box(info.width, info.height)
+    # squeezing the picture to 3/4 width afterwards needs a 4/3 wider piece of it
+    wide_x0 = max(0, round(info.width - CROP_W * info.height * 4 / 3)) if stretched else x0
+    w, h = x1 - wide_x0, y1 - y0
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(clip), "-an",
+           "-vf", f"fps=1/{step},format=rgb24,crop={w}:{h}:{wide_x0}:{y0}:exact=1", "-f", "rawvideo", "pipe:1"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        for n in count():
+            raw, t = proc.stdout.read(w * h * 3), n * step
+            if len(raw) < w * h * 3:
+                break
+            if t > info.duration:
+                return
+            img = Image.frombuffer("RGB", (w, h), raw)
+            if not any(a <= t <= b for a, b in stretched):
+                img = img.crop((x0 - wide_x0, 0, w, h))
+            yield t, np.asarray(img.resize((CANON_W, CANON_H), Image.BILINEAR))
+        if proc.wait():
+            raise subprocess.CalledProcessError(proc.returncode, cmd)
+    finally:
+        proc.kill()
+        proc.wait()
 
 
 def canon_row_slots() -> list[tuple[float, float]]:
