@@ -95,7 +95,7 @@ def extract_every(clip, step: float, duration: float, out_dir: Path, stem: str) 
     outs = []
     for p in sorted(out_dir.glob(f"{stem}_tmp_*.png")):
         t = int(p.stem.rsplit("_", 1)[1]) * step
-        if t > duration:
+        if duration and t > duration:  # 0 = not in the file's header
             p.unlink()
             continue
         dst = out_dir / f"{stem}_t{t:07.2f}.png"
@@ -155,7 +155,7 @@ def feed_crops(clip, info: ClipInfo, step: float = 1.0,
             raw, t = proc.stdout.read(w * h * 3), n * step
             if len(raw) < w * h * 3:
                 break
-            if t > info.duration:
+            if info.duration and t > info.duration:  # 0 = not in the file's header
                 return
             img = Image.frombuffer("RGB", (w, h), raw)
             if not any(a <= t <= b for a, b in stretched):
