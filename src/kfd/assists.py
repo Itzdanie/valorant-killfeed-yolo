@@ -105,7 +105,7 @@ def assist_scores(rgb: np.ndarray, box, killer: str | None, team: str | None) ->
     region, x0, y0 = _around(rgb, box)
     score, x, y = _match_plate(region, killer, team)
     x, y = x + x0, max(0, y + y0 - 1)
-    if score <= 0.5 or y + H + 2 > rgb.shape[0]:
+    if score <= 0.5 or x + 2 <= 0 or y + H + 2 > rgb.shape[0]:  # x: the plate is cut off by the crop's left edge
         return None
     strip = cv2.copyMakeBorder(rgb[y:y + H + 2, max(0, x - REACH):x + 2], 0, 0, max(0, REACH - x), 0,
                                cv2.BORDER_REPLICATE)
