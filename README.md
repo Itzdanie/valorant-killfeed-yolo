@@ -206,6 +206,7 @@ python scripts/export_zip.py    --src data/synth --out data/export/synth_v1.zip
 # 4. real set: select frames, pre-label with Run A, correct in Roboflow, import
 python scripts/select_real.py   --frames data/frames --out data/real
 python scripts/export_prelabels.py --weights runs/runA_synth/weights/best.pt --out data/labeling
+# (the import stops if a selected frame isn't in the export; my export lacks one, so it needs --allow-missing)
 python scripts/import_roboflow.py --zip data/labeling/export_v1.zip --out data/real_v1
 
 # 5. Run B: replay set + zip, then the Run B cells of the notebook

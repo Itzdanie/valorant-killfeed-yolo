@@ -1,5 +1,6 @@
 """Frame extraction names files after the clip, whatever characters the clip name contains."""
 
+import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
@@ -8,7 +9,8 @@ import pytest
 from kfd.frames import extract_every
 
 NAMES = ["t0000.00.png", "t0001.00.png", "t0002.00.png", "t0003.00.png"]
-STEMS = ["win [ace]", "100%_win", "50%d", "a*b", "what?"]
+WINDOWS = os.name == "nt"  # * and ? can't be in file names there; [ ] can, and is special to glob too
+STEMS = ["win [ace]", "100%_win", "50%d"] + ([] if WINDOWS else ["a*b", "what?"])
 
 
 @pytest.fixture(scope="module")
@@ -42,11 +44,12 @@ def test_percent_in_output_folder(clip, plain, tmp_path):
     assert [f.read_bytes() for f in frames] == plain
 
 
-def test_cleanup_leaves_other_clips_alone(clip, tmp_path):
-    others = [tmp_path / n for n in ("axb_t0000.00.png", "a*b_t2_t0000.00.png", "a*b_team_t0000.00.png")]
+@pytest.mark.parametrize("stem", ["a[x]b"] + ([] if WINDOWS else ["a*b"]))  # as a glob, both match axb
+def test_cleanup_leaves_other_clips_alone(clip, tmp_path, stem):
+    others = [tmp_path / n for n in ("axb_t0000.00.png", f"{stem}_t2_t0000.00.png", f"{stem}_team_t0000.00.png")]
     for p in others:
         p.write_bytes(b"other clip")
-    extract_every(clip, 1.0, 4.0, tmp_path, "a*b")
+    extract_every(clip, 1.0, 4.0, tmp_path, stem)
     assert [p.read_bytes() for p in others] == [b"other clip"] * 3
 
 
