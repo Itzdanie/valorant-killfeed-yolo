@@ -21,7 +21,7 @@ KILL_ICON_PREFIXES = ("weapon_", "ability_", "special_")
 REVIVE = "special_revive"
 ROW_S = 4.5  # a row stays on screen at least this long
 HIDDEN_S = 5.0  # longest a row can be hidden and still be the same row
-MAX_AGE_S = 8.0  # longest a row can be up, hidden or not
+MAX_AGE_S = 8.0  # longest a row can be up, hidden or not, unless the feed is frozen
 
 
 @dataclass
@@ -384,8 +384,12 @@ def track(frames: Iterable[tuple[float, list[FeedRow]]], gap: float = 3.0,
         sides = votes_by_id[id(e)]["victim_side"][0]
         return sides.total() - 2 * sides[r.victim_side] if r.victim_side else 0
 
+    t_prev, step = -np.inf, np.inf
     for t, rows in frames:
-        open_ = [e for e in open_ if t - e.t_last <= HIDDEN_S and t - e.t <= MAX_AGE_S]
+        step, t_prev = min(step, t - t_prev), t
+        # a row up in every frame since it came up is one row, however long: the feed is frozen (pause, video stall)
+        open_ = [e for e in open_ if t - e.t_last <= HIDDEN_S
+                 and (t - e.t <= MAX_AGE_S or t - e.t <= (e.frames + 0.5) * step)]
         used: set[int] = set()
         for n, r in enumerate(rows):
             free = [e for e in open_ if id(e) not in used and not _revived_since(e, r, t, rows, events)]

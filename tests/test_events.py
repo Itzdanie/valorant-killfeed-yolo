@@ -3,6 +3,7 @@
 import random
 
 import numpy as np
+import pytest
 
 from kfd.events import Det, FeedRow, group_rows, parse_frame, parse_row, track
 from kfd.render import RowSpec, render_row
@@ -359,6 +360,14 @@ def test_same_kill_again_after_the_revive_row_faded():
     for missed in (13.0, 14.0):
         frames = [(t, [r for r in rows if t != missed or r.kind == "revive"]) for t, rows in faded[:5]]
         assert len(track(frames + [(15.0, [fr(y=58), rev(104)])])) == 2
+
+
+@pytest.mark.parametrize("step", [0.5, 1.0])
+def test_a_frozen_feed_is_not_new_kills(step):
+    # a pause or a stalled video keeps the same rows up far longer than MAX_AGE_S
+    frames = [(10 + i * step, [fr(y=20), fr(y=65, victim="agent_omen")]) for i in range(round(30 / step))]
+    assert [(e.t, e.victim, e.frames) for e in track(frames)] == [
+        (10, "agent_sage", len(frames)), (10, "agent_omen", len(frames))]
 
 
 def test_a_row_does_not_outlast_its_time_on_screen():
