@@ -114,8 +114,8 @@ there without the option and 3 with it. Kills made while a menu covers the feed 
    `kill` otherwise; a victim with no killer is an environment kill. Rows are tracked across
    frames (they can vanish for up to 3 s, or 5 s if the very same row comes back, and only move up),
    and each event is timed at the first frame its row appears. A row seen for one frame where
-   another row should be is that row misread, so it isn't counted. Multikills count kills by one player within 15 s, unless the
-   kill-streak numeral is visible.
+   another row should be is that row misread, so it isn't counted. Multikills count kills by one player within 15 s; a
+   visible kill-streak numeral can raise that count but never lower it.
 
 ## Results
 
