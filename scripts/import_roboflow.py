@@ -46,6 +46,8 @@ def main() -> None:
     ap.add_argument("--zip", type=Path, default=Path("data/labeling/export_v1.zip"))
     ap.add_argument("--real", type=Path, default=Path("data/real"), help="original crops + selection.csv")
     ap.add_argument("--out", type=Path, default=Path("data/real_v1"))
+    ap.add_argument("--allow-missing", action="store_true",
+                    help="write empty labels for selected frames that are not in the export, instead of failing")
     args = ap.parse_args()
 
     with (args.real / "selection.csv").open(encoding="utf-8") as f:
@@ -95,6 +97,10 @@ def main() -> None:
         raise SystemExit("export problems:\n  " + "\n  ".join(errors))
 
     missing = sorted(k for k in originals if k not in labels)
+    if missing and not args.allow_missing:
+        raise SystemExit(f"{len(missing)} of {len(originals)} selected frames are missing from the export "
+                         "(--allow-missing imports them with empty labels):\n  "
+                         + "\n  ".join(str(originals[k][1]) for k in missing))
 
     clip_splits = defaultdict(set)
     for split, _, clip in originals.values():
