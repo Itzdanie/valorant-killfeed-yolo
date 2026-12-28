@@ -91,7 +91,10 @@ there without the option and 3 with it. Kills made while a menu covers the feed 
 1. **Splits and crop.** 72 of my Medal clips (1280×720, 60 fps) are grouped into play sessions,
    and each session goes into exactly one pool: `bg` (24 clips), `real_train` (24), `real_val`
    (8) or `real_test` (16). The scripts and `tests/` both check that no clip or session is in two
-   pools. Every frame is cropped to the feed and resized to 1024×435, so a row is always about
+   pools. Sessions are built from every dated clip, including clips outside the length limits,
+   and split wherever two recordings are more than 90 minutes apart (the old default was 30). Pools made
+   before this change used the old grouping, so rerunning these commands can assign clips differently.
+   Every frame is cropped to the feed and resized to 1024×435, so a row is always about
    39 px tall, in training and at inference (`kfd.frames.crop_feed`).
 2. **Run A, synthetic only.** Rendered rows (0–6 per image) are scaled, blurred, JPEG-compressed
    and pasted onto background frames whose feed is empty. Frames with real rows would teach the
