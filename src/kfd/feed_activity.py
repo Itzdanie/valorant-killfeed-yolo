@@ -64,5 +64,18 @@ def slot_two_tone(crop: Image.Image, width: int = 600, min_frac: float = 0.06) -
             for y0, y1 in _slot_bands()]
 
 
+def slot_one_colour(crop: Image.Image, min_frac: float = 0.25, max_frac: float = 0.85) -> list[bool]:
+    """Team kills and revives have the same team colour on both sides, so slot_two_tone misses them.
+
+    The colour must be strong at the victim's end and again further left (the shortest rows are about 320 px), which
+    half-drawn rows and small scenery fail. A solid coloured wall fails max_frac: a row's portrait and name leave gaps.
+    """
+    teal, red, _ = team_hues(np.asarray(crop.convert("RGB")))
+    x1 = int(round(canon_row_right()))
+    return [any(min_frac <= m[y0:y1, x1 - 200:x1].mean() <= max_frac and m[y0:y1, x1 - 320:x1 - 200].mean() >= min_frac
+                for m in (teal, red))
+            for y0, y1 in _slot_bands()]
+
+
 def slot_scores(frame: Image.Image) -> list[float]:
     return slot_scores_canon(crop_feed(frame))
