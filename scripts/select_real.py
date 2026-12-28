@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from kfd.feed_activity import slot_scores_canon, slot_two_tone
+from kfd.feed_activity import slot_one_colour, slot_scores_canon, slot_two_tone
 from kfd.frames import canon_row_right, canon_row_slots, load_crop, read_manifest
 
 SPLITS = {"real_train": "train", "real_val": "val", "real_test": "test"}
@@ -21,11 +21,11 @@ SPLITS = {"real_train": "train", "real_val": "val", "real_test": "test"}
 
 def fingerprints(crop: Image.Image, scores: list[float], thr: float) -> list[np.ndarray]:
     g = np.asarray(crop.convert("L"), dtype=np.float32)
-    two_tone = slot_two_tone(crop)
+    row_like = [two or one for two, one in zip(slot_two_tone(crop), slot_one_colour(crop))]
     x1 = int(round(canon_row_right()))
     out = []
-    for (top, bot), s, ok in zip(canon_row_slots(), scores, two_tone):
-        if s < thr or not ok:  # real rows always have both team colours
+    for (top, bot), s, ok in zip(canon_row_slots(), scores, row_like):
+        if s < thr or not ok:  # kills show both team colours, team kills and revives one
             continue
         band = g[int(round(top)):int(round(bot)), x1 - 420:x1]
         small = np.asarray(Image.fromarray(band.astype(np.uint8)).resize((105, 10), Image.BILINEAR), np.float32)
