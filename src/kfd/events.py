@@ -186,10 +186,13 @@ def parse_row(row: list[Det], me_boxes: Sequence[Det] = (), crop: np.ndarray | N
 
     killer = victim = None
     if len(agents) >= 2:
-        victim = agents[-1]
+        # The victim is right of the kill icon. If every agent is left of it, the victim was missed in this frame
+        # and these are the killer and the assists.
+        if mid_x0 is None or agents[-1].cx > mid_x0:
+            victim = agents[-1]
         # Assist portraits stack to the FAR LEFT of the killer portrait in Valorant's HUD.
         # Pick the rightmost agent sitting to the left of the kill icon as the true killer.
-        left_candidates = [a for a in agents[:-1] if mid_x0 is None or a.cx < mid_x0]
+        left_candidates = [a for a in agents if a is not victim and (mid_x0 is None or a.cx < mid_x0)]
         killer = left_candidates[-1] if left_candidates else agents[0]
     elif len(agents) == 1:
         a = agents[0]

@@ -257,3 +257,29 @@ def test_a_wrongly_guessed_team_does_not_split_a_row():
     first = (10.0, [fr(killer=None, killer_team=None, guess_team="ally")])
     (e,) = track([first] + [(float(t), [fr(killer_team="enemy")]) for t in (11, 12)])
     assert (e.t, e.killer, e.killer_team) == (10.0, "agent_jett", "enemy")
+
+
+def assisted_row(*missed, icon="weapon_vandal"):
+    """Sova assists, Jett kills Sage, minus the classes the detector missed."""
+    dets = [Det("agent_sova", .9, 420, 100, 462, 121), Det("agent_jett", .9, 505, 95, 579, 135),
+            Det(icon, .9, 690, 103, 760, 127), Det("agent_sage", .9, 932, 95, 1006, 135)]
+    return [d for d in dets if d.cls not in missed]
+
+
+def test_assister_is_not_the_killer_when_the_victim_is_missed():
+    frames = [(float(t), parse_frame(assisted_row(*missed))) for t, missed in
+              enumerate([(), (), ("agent_sage",), ()])]
+    assert [(e.killer, e.victim, e.t, e.t_last) for e in track(frames)] == [("agent_jett", "agent_sage", 0.0, 3.0)]
+
+
+def test_victim_must_be_right_of_the_kill_icon():
+    for icon in ("weapon_vandal", "ability_incendiary", "special_revive", "headshot"):
+        r = parse_row(assisted_row(icon=icon))
+        assert (r.killer, r.victim) == ("agent_jett", "agent_sage")
+        r = parse_row(assisted_row("agent_sage", icon=icon))
+        assert (r.killer, r.victim) == ("agent_jett", None)
+
+
+def test_without_a_kill_icon_the_rightmost_agent_is_the_victim():
+    r = parse_row(assisted_row("weapon_vandal"))
+    assert (r.killer, r.victim, r.icon) == ("agent_jett", "agent_sage", None)
