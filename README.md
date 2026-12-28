@@ -72,7 +72,8 @@ python scripts/log_events.py --csv runs/events.csv --min-multikill 3
 
 Filters: `--killer`, `--victim`, `--icon`, `--killer-team`, `--kind`, `--headshot`, `--me` (my
 kills), `--min-multikill`. It samples one frame per second, about 5 s per 30-60 s clip on my CPU.
-On the 5 event-test clips its output is identical to `eval_events.py`'s.
+On the 5 event-test clips its output is identical to `eval_events.py`'s. With `--clips`, `-v` also
+logs each row dropped as a misread, and the row it was taken for, to stderr.
 
 The `assists` column doesn't come from the model, which is trained to ignore those small portraits.
 `src/kfd/assists.py` compares the pixels left of the killer with the game's agent art, averaged over

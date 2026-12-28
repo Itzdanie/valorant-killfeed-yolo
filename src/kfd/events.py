@@ -4,6 +4,7 @@ In a row the leftmost agent is the killer, the rightmost is the victim, and the 
 between them. A revive icon means it's a revive; same team colour on both sides means a team kill.
 """
 
+import logging
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
@@ -15,6 +16,8 @@ import numpy as np
 from kfd.assists import assist_scores, guess_killer, pick_assists, pick_killer, plate_team
 from kfd.feed_activity import bar_team_hues, team_hues
 from kfd.frames import canon_row_slots
+
+log = logging.getLogger(__name__)
 
 AGENT, NUMERAL = "agent_", "numeral_"
 KILL_ICON_PREFIXES = ("weapon_", "ability_", "special_")
@@ -374,6 +377,11 @@ def _read_clearly(r: FeedRow) -> bool:
     return all(d.conf >= 0.5 for d in r.dets if d.cls in (r.killer, r.victim))
 
 
+def _describe(e: Event) -> str:
+    return (f"t={e.t:.2f} {e.kind} {e.killer} ({e.killer_team}) > {e.icon} > {e.victim} "
+            f"y={e.y_last:.0f} frames={e.frames}")
+
+
 def _drop_misreads(events: list[Event], seen_at: dict[int, list[tuple[float, float]]], clear: set[int],
                    y_tol: float) -> list[Event]:
     """Drop events that are really another row, read wrong while something covered it (a stats graph, a bright wall).
@@ -381,6 +389,7 @@ def _drop_misreads(events: list[Event], seen_at: dict[int, list[tuple[float, flo
     Rows stay up for ROW_S and only move up. So if a row by the same killer with the same gun is missing from the one
     frame this was seen in, and this sits where it should be, it is that row. When the portraits were never read
     clearly the names and gun prove nothing, so only the place, time and team have to fit.
+    Each dropped event is logged at DEBUG level with the row it was taken for.
     """
     def stands_in(x: Event, e: Event) -> bool:
         if x.killer_team and e.killer_team and x.killer_team != e.killer_team:
@@ -407,6 +416,7 @@ def _drop_misreads(events: list[Event], seen_at: dict[int, list[tuple[float, flo
         if not brief or real is None:
             out.append(x)
         else:
+            log.debug("dropped misread: %s -> %s", _describe(x), _describe(real))
             real.t = min(real.t, x.t)
     return out
 
