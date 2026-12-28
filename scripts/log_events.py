@@ -111,7 +111,8 @@ def main() -> None:
                 continue
             print(f"[{i}/{len(clips)}] {c.name}: {len(ev)} events")
             rows += ev
-        if skipped == len(clips):
+        # Only an error if it would wipe earlier results: programs that scan in batches stop on a non-zero exit.
+        if skipped == len(clips) and args.csv.exists():
             raise SystemExit(f"no clip could be read; {args.csv} was not written")
         args.csv.parent.mkdir(parents=True, exist_ok=True)
         with args.csv.open("w", newline="", encoding="utf-8") as f:

@@ -106,12 +106,25 @@ def test_cut_off_clip_warns_and_whole_clip_does_not(good, tmp_path, scan, capsys
     assert "warning: only read the first" in capsys.readouterr().out
 
 
-def test_too_short_clip_is_reported(tmp_path, scan, capsys):
+def test_too_short_clip_is_reported(tmp_path, monkeypatch, scan, capsys):
     clip = tmp_path / "short.mp4"
     ffmpeg("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=0.3", "-c:v", "libx264", clip)
-    with pytest.raises(SystemExit):
-        scan(clip)
+    if list(feed_crops(clip, probe(clip))):  # newer ffmpeg versions give even this clip one frame
+        monkeypatch.setattr(log_events, "feed_crops", lambda *a: iter(()))
+    scan(clip)
     assert f"skip (no frames; too short for --step 1): {clip}" in capsys.readouterr().out
+
+
+def test_a_batch_with_no_readable_clip_is_not_a_failure(tmp_path, scan, capsys):
+    """Programs that scan in batches stop on a non-zero exit, and would never get to the next batch."""
+    clips = [tmp_path / "empty.mp4", tmp_path / "text.mp4"]
+    clips[0].write_bytes(b"")
+    clips[1].write_bytes(b"not a video")
+    assert scan(*clips).read_text().splitlines() == [",".join(log_events.COLUMNS)]
+    out = capsys.readouterr().out
+    for clip in clips:
+        assert f"skip (ffprobe failed): {clip}" in out
+    assert "from 0 clips" in out and "skipped 2" in out
 
 
 @pytest.mark.parametrize("content", [None, b"", b"not a video"])
