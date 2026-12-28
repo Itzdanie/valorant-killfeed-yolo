@@ -257,3 +257,85 @@ def test_a_wrongly_guessed_team_does_not_split_a_row():
     first = (10.0, [fr(killer=None, killer_team=None, guess_team="ally")])
     (e,) = track([first] + [(float(t), [fr(killer_team="enemy")]) for t in (11, 12)])
     assert (e.t, e.killer, e.killer_team) == (10.0, "agent_jett", "enemy")
+
+
+def kills(*frames):
+    """(t, y, overrides) per sighting -> [(t, killer_team, frames)] of the tracked events."""
+    return [(e.t, e.killer_team, e.frames) for e in track([(float(t), [fr(y=y, **kw)]) for t, y, kw in frames])]
+
+
+ENEMY = {"killer_team": "enemy"}
+
+
+def test_the_same_kill_by_the_other_team_is_a_second_kill():
+    # both teams have a Jett and a Sage; the second row takes the first one's place, or a higher one
+    first = [(t, 104, {}) for t in (10, 11, 12, 13, 14)]
+    for y in (104, 58):
+        assert kills(*first, *[(t, y, ENEMY) for t in (16, 17, 18, 19, 20)]) == [(10, "ally", 5), (16, "enemy", 5)]
+
+
+def test_team_colour_misreads_do_not_split_a_row():
+    for bad in range(10, 15):
+        assert kills(*[(t, 58, ENEMY if t == bad else {}) for t in range(10, 15)]) == [(10, "ally", 5)]
+    assert kills(*[(t, 58, ENEMY if t in (11, 13) else {}) for t in range(10, 15)]) == [(10, "ally", 5)]
+    # the killer's side was read wrong for longer, but the victim's side never changed
+    seen = [(t, 58, dict(ENEMY if t > 12 else {}, victim_team="enemy", kind="teamkill" if t > 12 else "kill"))
+            for t in range(10, 15)]
+    assert len(kills(*seen)) == 1
+
+
+def test_mirrored_rows_on_screen_together_stay_two_kills():
+    # the lower row moves up to where the upper one was
+    frames = [(10.0, [fr(y=20)]), (11.0, [fr(y=20)])]
+    frames += [(float(t), [fr(y=20), fr(y=65, **ENEMY)]) for t in (12, 13, 14)]
+    frames += [(float(t), [fr(y=20, **ENEMY)]) for t in (15, 16)]
+    assert [(e.t, e.killer_team, e.frames) for e in track(frames)] == [(10, "ally", 5), (12, "enemy", 5)]
+    # one row's colour is misread while both are up
+    for upper, lower in ((ENEMY, ENEMY), ({}, {})):
+        bad = [(t, [fr(y=20, **upper), fr(y=65, **lower)]) if t == 13 else (t, rows) for t, rows in frames]
+        assert [(e.t, e.frames) for e in track(bad)] == [(10, 5), (12, 5)]
+    # the lower row's colour is misread when it first shows up, and the upper one goes right after
+    late = frames[:2] + [(12.0, [fr(y=20)]), (13.0, [fr(y=20)]), (14.0, [fr(y=20), fr(y=65)])]
+    late += [(float(t), [fr(y=20, **ENEMY)]) for t in (15, 16, 17, 18)]
+    assert [(e.t, e.killer_team, e.frames) for e in track(late)] == [(10, "ally", 5), (14, "enemy", 5)]
+
+
+def test_both_teams_same_agent_can_die_to_the_spike():
+    spike = dict(killer=None, killer_team=None, icon="special_spike")
+    ours, theirs = {**spike, "victim_team": "ally"}, {**spike, "victim_team": "enemy"}
+    for gap in (2, 4):
+        second = [(14 + gap + i, 58, theirs) for i in range(3)]
+        assert [k[0] for k in kills(*[(t, 58, ours) for t in range(10, 15)], *second)] == [10, 14 + gap]
+    # our Sage was shot, then theirs dies to the spike
+    shot = [(t, 58, {**ENEMY, "victim_team": "ally"}) for t in range(10, 15)]
+    ev = track([(float(t), [fr(y=y, **kw)]) for t, y, kw in shot + [(t, 58, theirs) for t in (16, 17, 18)]])
+    assert [(e.t, e.killer, e.icon) for e in ev] == [(10, "agent_jett", "weapon_vandal"), (16, None, "special_spike")]
+
+
+def test_victims_side_is_read_without_a_killer():
+    crop = np.zeros((160, 1024, 3), dtype=np.uint8)
+    crop[40:80, 400:1000] = (230, 60, 70)
+    (r,) = parse_frame([Det("special_spike", .9, 300, 45, 380, 75), Det("agent_sage", .9, 930, 40, 1000, 80)], crop)
+    assert (r.killer, r.killer_team, r.victim_team) == (None, None, "enemy")
+
+
+def test_same_kill_again_after_the_revive_row_faded():
+    def rev(y):
+        return fr(killer="agent_sage", icon=None, kind="revive", killer_team="enemy", y=y)
+    first = [(10.0, [fr(y=58)]), (11.0, [fr(y=58)]), (12.0, [fr(y=58), rev(104)]), (13.0, [fr(y=58), rev(104)])]
+    faded = first + [(14.0, [fr(y=58), rev(104)]), (15.0, [rev(58)]), (16.0, [rev(58)])]
+    ev = track(faded + [(17.0, [fr(y=58)]), (18.0, [fr(y=58)])])
+    assert [(e.t, e.kind) for e in ev] == [(10, "kill"), (12, "revive"), (17, "kill")]
+    # the revive row is still up, above the new kill
+    ev = track(first + [(14.0, [rev(12)]), (15.0, [rev(12), fr(y=58)]), (16.0, [rev(12), fr(y=58)])])
+    assert [(e.t, e.kind) for e in ev] == [(10, "kill"), (12, "revive"), (15, "kill")]
+    # the first kill's own row, missed for a frame, is not a new kill
+    for missed in (13.0, 14.0):
+        frames = [(t, [r for r in rows if t != missed or r.kind == "revive"]) for t, rows in faded[:5]]
+        assert len(track(frames + [(15.0, [fr(y=58), rev(104)])])) == 2
+
+
+def test_a_row_does_not_outlast_its_time_on_screen():
+    # the revive in between was never read
+    ev = track([(float(t), [fr()]) for t in (10, 11, 12, 13, 14, 16, 17, 18, 19, 20)])
+    assert len(ev) == 2
