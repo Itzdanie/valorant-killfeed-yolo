@@ -13,6 +13,7 @@ from kfd.classes import short_name
 from kfd.events import detect_rows, track
 from kfd.feed_activity import may_have_rows
 from kfd.frames import feed_crops, probe
+from kfd.model import load_yolo
 
 COLUMNS = ("clip", "recorded", "t", "time", "kind", "killer", "killer_team", "victim", "icon",
            "headshot", "wallbang", "multikill", "is_me", "path", "assists")
@@ -85,9 +86,7 @@ def main() -> None:
     args = ap.parse_args()
 
     if args.clips:
-        from ultralytics import YOLO
-
-        model = YOLO(str(args.weights))
+        model = load_yolo(args.weights)
         clips = clip_paths(args.clips, args.glob)
         rows = []
         for i, c in enumerate(clips, 1):

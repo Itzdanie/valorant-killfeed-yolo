@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 from kfd.classes import CLASS_NAMES
+from kfd.model import load_yolo
 
 
 def main() -> None:
@@ -21,8 +22,7 @@ def main() -> None:
 
     model = None
     if args.weights:
-        from ultralytics import YOLO
-        model = YOLO(str(args.weights))
+        model = load_yolo(args.weights)
 
     if args.out.exists():
         shutil.rmtree(args.out)

@@ -12,6 +12,7 @@ import numpy as np
 
 from kfd.events import detect_rows, track
 from kfd.frames import load_crop, read_manifest
+from kfd.model import load_yolo
 
 FIELDS = ("killer", "victim", "icon", "headshot")
 
@@ -53,9 +54,7 @@ def main() -> None:
     ap.add_argument("--tol", type=float, default=3.0, help="max |t_pred - t_gt| in seconds")
     args = ap.parse_args()
 
-    from ultralytics import YOLO
-
-    model = YOLO(str(args.weights))
+    model = load_yolo(args.weights)
     by_clip = defaultdict(list)
     for r in read_manifest(args.frames):
         by_clip[r["clip_id"]].append(r)

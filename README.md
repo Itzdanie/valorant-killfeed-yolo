@@ -244,11 +244,12 @@ an ability icon.
 src/kfd/        render.py (generator wrapper -> image + boxes), classes.py (class list from asset names,
                 YOLO label files), composite.py (rows onto real frames), frames.py (clip index, play
                 sessions, frame manifest, ffmpeg sampling, canonical crop), feed_activity.py
-                (empty-feed / team-colour test), events.py (detector call -> rows -> events)
+                (empty-feed / team-colour test), events.py (detector call -> rows -> events),
+                model.py (safe loading of .pt weights)
 scripts/        one script per pipeline step (see "How to reproduce")
 configs/        classes.txt (91 classes, fixed ids; `python -m kfd.classes` rewrites it)
 notebooks/      train_colab.ipynb (Runs A, B and C, plus evaluation, on Colab)
-tests/          box bounds, label format, clip-split leaks, Roboflow import, event logic
+tests/          box bounds, label format, clip-split leaks, Roboflow import, event logic, safe weight loading
 docs/figures/   the figures in this README
 third_party/    the kill-feed generator (modified copy), with CREDIT.md
 demo.py         one frame in -> annotated image + event list out

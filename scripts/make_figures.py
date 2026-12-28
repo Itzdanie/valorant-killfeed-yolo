@@ -17,6 +17,7 @@ from matplotlib.patches import FancyBboxPatch  # noqa: E402
 
 from kfd.classes import ASSET_PREFIXES, CLASS_NAMES, read_yolo_labels, short_name  # noqa: E402
 from kfd.frames import CANON_H, CANON_W  # noqa: E402
+from kfd.model import load_yolo  # noqa: E402
 
 BLUE, ORANGE, GREEN = "#257de0", "#f47230", "#00a888"   # categorical slots 1-3: Runs A, B, C
 RUN_STYLE = {"A": (BLUE, "Run A (synthetic only)"), "B": (ORANGE, "Run B (+ real fine-tune)"),
@@ -102,9 +103,7 @@ def _iou(a, b) -> float:
 
 
 def fig_confusion(weights: Path, data: Path, out: Path, title: str, conf: float = 0.25) -> None:
-    from ultralytics import YOLO
-
-    model = YOLO(str(weights))
+    model = load_yolo(weights)
     pairs = []  # (gt class or None, pred class or None)
     W, H = CANON_W, CANON_H
     for img in sorted((data / "images" / "test").glob("*.png")):
