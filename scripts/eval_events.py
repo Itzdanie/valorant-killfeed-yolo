@@ -20,7 +20,7 @@ def predict_clip(model, frames: list[dict], frames_dir: Path, conf: float, imgsz
     per_frame = []
     for r in sorted(frames, key=lambda r: float(r["t"])):
         rgb = np.asarray(load_crop(frames_dir / r["path"]))
-        per_frame.append((float(r["t"]), detect_rows(model, rgb, conf, imgsz, agnostic)[1]))
+        per_frame.append((float(r["t"]), detect_rows(model, rgb, conf, imgsz, agnostic, True)[1]))
     return track(per_frame)
 
 

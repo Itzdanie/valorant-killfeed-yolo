@@ -257,3 +257,131 @@ def test_a_wrongly_guessed_team_does_not_split_a_row():
     first = (10.0, [fr(killer=None, killer_team=None, guess_team="ally")])
     (e,) = track([first] + [(float(t), [fr(killer_team="enemy")]) for t in (11, 12)])
     assert (e.t, e.killer, e.killer_team) == (10.0, "agent_jett", "enemy")
+
+
+def no_victim(y, killer="agent_jett", icon="weapon_vandal"):
+    """Detections of a row whose victim portrait was not recognized."""
+    return [d for d in row_dets(y, killer=killer, icon=icon, hs=True) if d.x0 != 600]
+
+
+def track_dets(*frames):
+    """(t, detections) per frame -> events, the way the event scripts do it."""
+    return track([(float(t), parse_frame(dets, partial=True)) for t, dets in frames])
+
+
+def test_only_the_event_pipeline_gets_rows_without_a_victim():
+    assert parse_frame(no_victim(10)) == []
+    (r,) = parse_frame(no_victim(10), partial=True)
+    assert (r.killer, r.icon, r.headshot, r.victim) == ("agent_jett", "weapon_vandal", True, None)
+    # a portrait on its own says nothing about a kill
+    assert parse_frame([Det("agent_sova", .9, 100, 0, 170, 40)], partial=True) == []
+
+
+def test_row_that_never_shows_its_victim_is_an_unknown_kill():
+    (e,) = track_dets(*[(t, no_victim(10)) for t in range(10, 15)])
+    assert (e.t, e.t_last, e.frames, e.killer, e.icon, e.headshot, e.victim, e.kind) == (
+        10, 14, 5, "agent_jett", "weapon_vandal", True, "unknown", "kill")
+    assert len(track_dets((10, no_victim(10)), (11, no_victim(10)))) == 1
+
+
+def test_one_frame_without_a_victim_is_not_an_event():
+    assert track_dets((10, no_victim(10)), (11, [])) == []
+    # nor does it change the time of another row
+    (e,) = track_dets((10, no_victim(10, killer="agent_omen")), (11, row_dets(10)), (12, row_dets(10)))
+    assert (e.t, e.killer) == (11, "agent_jett")
+
+
+def test_victim_read_later_or_earlier_names_the_whole_row():
+    # the row also moves up on the way
+    (e,) = track_dets((10, no_victim(56)), (11, no_victim(56)), (12, row_dets(10)), (13, row_dets(10)))
+    assert (e.t, e.t_last, e.frames, e.victim, e.headshot) == (10, 13, 4, "agent_sage", True)
+    (e,) = track_dets((10, row_dets(56)), (11, row_dets(56)), (12, no_victim(10)), (13, no_victim(10)))
+    assert (e.t, e.t_last, e.frames, e.victim, e.headshot) == (10, 13, 4, "agent_sage", True)
+    (e,) = track_dets((10, no_victim(10)), (11, row_dets(10)), (12, no_victim(10)), (13, no_victim(10)))
+    assert (e.t, e.frames, e.victim) == (10, 4, "agent_sage")
+
+
+def test_a_different_row_without_a_victim_is_its_own_kill():
+    def victims(*frames):
+        return [e.victim for e in track_dets(*frames)]
+    both = row_dets(10) + no_victim(56)
+    assert victims((10, row_dets(10)), (11, both), (12, both)) == ["agent_sage", "unknown"]
+    # it came in below the first one, which had just gone
+    assert victims((10, row_dets(10)), (11, no_victim(56)), (12, no_victim(56))) == ["agent_sage", "unknown"]
+    for other in ({"killer": "agent_omen"}, {"icon": "weapon_ghost"}):
+        assert victims((10, row_dets(10)), (11, no_victim(10, **other)), (12, no_victim(10, **other))) == [
+            "agent_sage", "unknown"]
+    # the upper row's victim is lost while the lower one's is read: neither takes the other's place
+    swap = no_victim(10) + row_dets(56, victim="agent_raze")
+    assert victims((10, row_dets(10)), (11, both), (12, both), (13, swap)) == ["agent_sage", "agent_raze"]
+
+
+def test_next_kill_in_the_place_of_an_expired_row_is_its_own_kill():
+    first = [(t, row_dets(10)) for t in range(10, 15)]
+    # it was below, and moves up when the first row goes
+    ev = track_dets(*first[:-1], (14, row_dets(10) + no_victim(56)), (15, no_victim(10)))
+    assert [(e.t, e.victim) for e in ev] == [(10, "agent_sage"), (14, "unknown")]
+    # the feed was empty in between
+    ev = track_dets(*first, (15, []), (16, no_victim(10)), (17, no_victim(10)))
+    assert [(e.t, e.victim) for e in ev] == [(10, "agent_sage"), (16, "unknown")]
+
+
+def test_frames_without_a_victim_do_not_back_up_a_misread_one():
+    # raze was read once by mistake; the frame after it has no victim, which proves nothing about raze
+    ev = track_dets((10, row_dets(10, victim="agent_raze")), (11, no_victim(10)), (12, row_dets(10)), (13, row_dets(10)))
+    assert [(e.t, e.victim) for e in ev] == [(10, "agent_sage")]
+    # nor is a kill read once, too long after an unknown one to be the same row, dropped as a misread of it
+    ev = track_dets((10, no_victim(10)), (11, no_victim(10)), (14.5, row_dets(10)))
+    assert [e.victim for e in ev] == ["unknown", "agent_sage"]
+
+
+def test_frames_without_a_victim_do_not_vote_on_teamkill():
+    # it takes both names' colours to see a team kill
+    frames = [(float(t), [fr(victim=None)]) for t in (10, 11, 12)] + [(13.0, [fr(kind="teamkill")])]
+    (e,) = track(frames)
+    assert (e.kind, e.victim) == ("teamkill", "agent_sage")
+
+
+def _canon_row(tint=None, victim=True, enemy=False):
+    """A rendered row placed in the top canonical feed slot, optionally with the killer's name bar tinted."""
+    import cv2
+    from PIL import Image
+    from kfd.frames import CANON_H, CANON_W, canon_row_slots
+
+    spec = RowSpec(killer_agent="agents/Jett.png", victim_agent="agents/Sage.png", weapon="weapons/Vandal.png",
+                   killer_name="Alpha", victim_name="Bravo", solid_bg=True, enemy_kill=enemy)
+    row = render_row(spec)
+    im = row.image.convert("RGB")
+    top, bot = canon_row_slots()[0]
+    scale = (bot - top) / im.size[1]
+    im = im.resize((max(1, int(im.size[0] * scale)), max(1, int(bot - top))), Image.BILINEAR)
+    canvas = np.full((CANON_H, CANON_W, 3), 30, np.uint8)
+    arr = np.asarray(im)
+    h, w = arr.shape[:2]
+    xoff = CANON_W - w
+    canvas[int(top):int(top) + h, xoff:xoff + w] = arr[:, :max(0, CANON_W - xoff)]
+    dets = [Det(b.cls, 1.0, b.x0 * scale + xoff, b.y0 * scale + top, b.x1 * scale + xoff, b.y1 * scale + top)
+            for b in row.boxes]
+    killer = min((d for d in dets if d.cls.startswith("agent_")), key=lambda d: d.cx)
+    weapon = next(d for d in dets if d.cls.startswith("weapon_"))
+    if tint is not None:
+        colour = cv2.cvtColor(np.uint8([[tint]]), cv2.COLOR_HSV2RGB)[0, 0]
+        x0, x1 = int(killer.x1), int(weapon.x0)
+        canvas[:, x0:int(x0 + (x1 - x0) * 0.6)] = colour
+    if not victim:
+        dets = [d for d in dets if d.cx < weapon.cx or not d.cls.startswith("agent_")]
+    return parse_frame(dets, canvas, partial=True)
+
+
+def test_tinted_frames_without_a_victim_still_join_the_same_kill():
+    # Coloured light can tint the killer's name bar. With the victim read, the portrait settles the team;
+    # frames without the victim must do the same, or the team mismatch splits one kill into two.
+    red, teal = (176, 145, 205), (68, 74, 176)
+    for enemy, tint in ((False, red), (True, teal)):
+        missing = _canon_row(tint=tint, victim=False, enemy=enemy)
+        full = _canon_row(enemy=enemy)
+        assert missing and missing[0].victim is None
+        later = track([(10.0, missing), (11.0, missing), (12.0, full), (13.0, full)])
+        earlier = track([(10.0, full), (11.0, full), (12.0, missing), (13.0, missing)])
+        assert [e.victim for e in later] == ["agent_sage"], enemy
+        assert [e.victim for e in earlier] == ["agent_sage"], enemy
