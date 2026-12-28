@@ -17,7 +17,7 @@ def main() -> None:
     ap.add_argument("--index", type=Path, default=Path("data/clip_index.csv"))
     ap.add_argument("--used", type=Path, nargs="+", default=[Path("data/clip_pools.json")])
     ap.add_argument("--out", type=Path, default=Path("data/clip_pools_rare.json"))
-    ap.add_argument("--gap-min", type=float, default=30.0)
+    ap.add_argument("--gap-min", type=float, default=90.0)
     ap.add_argument("--min-dur", type=float, default=10.0)
     ap.add_argument("--max-dur", type=float, default=200.0)
     ap.add_argument("--test-frac", type=float, default=0.3)
@@ -32,7 +32,7 @@ def main() -> None:
         for pool, items in json.loads(f.read_text(encoding="utf-8"))["pools"].items():
             for it in items:
                 used[it["clip_id"]] = pool
-    clips = sorted(read_index(args.index), key=lambda c: c.recorded)
+    clips = sorted((c for c in read_index(args.index) if c.recorded), key=lambda c: c.recorded)
     t_used = [datetime.fromisoformat(c.recorded) for c in clips if c.clip_id in used]
 
     groups = group_sessions(clips, args.gap_min)
@@ -64,7 +64,7 @@ def main() -> None:
            "created": datetime.now().isoformat(timespec="seconds"), "excluded_pool_files": [str(f) for f in args.used],
            "pools": pools}
     args.out.write_text(json.dumps(out, indent=1), encoding="utf-8")
-    print(f"{len(clips)} clips indexed, {len(used)} already used, {n_total} free clips in {len(free)} sessions")
+    print(f"{len(clips)} dated clips indexed, {len(used)} already used, {n_total} free clips in {len(free)} sessions")
     for p, items in pools.items():
         print(f"  {p:10s} {len(items):3d} clips, {len({i['session'] for i in items})} sessions, "
               f"{sum(i['duration'] for i in items) / 60:.0f} min")
