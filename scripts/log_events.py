@@ -35,7 +35,7 @@ def clip_events(model, clip: Path, step: float, conf: float, imgsz: int, stretch
     if info is None:
         print(f"skip (ffprobe failed): {clip}")
         return []
-    per_frame = [(t, detect_rows(model, rgb, conf, imgsz)[1] if may_have_rows(rgb) else [])
+    per_frame = [(t, detect_rows(model, rgb, conf, imgsz, True, True)[1] if may_have_rows(rgb) else [])
                  for t, rgb in feed_crops(clip, info, step, stretched)]
     rows = []
     for e in track(per_frame):

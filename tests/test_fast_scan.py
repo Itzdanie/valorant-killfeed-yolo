@@ -3,6 +3,7 @@
 import importlib.util
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -79,3 +80,15 @@ def test_detector_only_runs_where_there_may_be_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(log_events, "detect_rows", lambda model, rgb, *a: (seen.append(rgb), ([], []))[1])
     log_events.clip_events(None, make_clip(tmp_path / "clip.mp4", seconds=2), 1.0, 0.25, 1024)
     assert len(seen) == 1 and seen[0] is crops[1][1]
+
+
+def test_clip_events_include_a_row_whose_victim_is_never_read(tmp_path, monkeypatch):
+    top, bottom = canon_row_slots()[0]
+    boxes = SimpleNamespace(xyxy=np.array([[100, top, 170, bottom], [300, top + 8, 380, bottom - 8]]),
+                            cls=np.array([0, 1]), conf=np.array([.9, .9]))
+    model = SimpleNamespace(names=["agent_jett", "weapon_vandal"],
+                            predict=lambda *a, **k: [SimpleNamespace(boxes=boxes)])
+    crops = [(float(t), with_row(0)) for t in range(3)]
+    monkeypatch.setattr(log_events, "feed_crops", lambda *a, **k: iter(crops))
+    (row,) = log_events.clip_events(model, make_clip(tmp_path / "clip.mp4", seconds=2), 1.0, 0.25, 1024)
+    assert (row["killer"], row["icon"], row["victim"]) == ("jett", "vandal", "unknown")
