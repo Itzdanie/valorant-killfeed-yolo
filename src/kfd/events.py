@@ -4,6 +4,7 @@ In a row the leftmost agent is the killer, the rightmost is the victim, and the 
 between them. A revive icon means it's a revive; same team colour on both sides means a team kill.
 """
 
+import logging
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
@@ -16,12 +17,14 @@ from kfd.assists import assist_scores, guess_killer, pick_assists, pick_killer, 
 from kfd.feed_activity import bar_team_hues, team_hues
 from kfd.frames import canon_row_slots
 
+log = logging.getLogger(__name__)
+
 AGENT, NUMERAL = "agent_", "numeral_"
 KILL_ICON_PREFIXES = ("weapon_", "ability_", "special_")
 REVIVE = "special_revive"
 ROW_S = 4.5  # a row stays on screen at least this long
 HIDDEN_S = 5.0  # longest a row can be hidden and still be the same row
-HIDDEN_MAX_AGE_S = 8.0
+MAX_AGE_S = 8.0  # longest a row can be up, hidden or not, unless the feed is frozen
 
 
 @dataclass
@@ -63,10 +66,18 @@ class FeedRow:
     assists: np.ndarray | None = field(default=None, repr=False)  # scores from kfd.assists; None = not readable
     guess: dict[str, float] | None = field(default=None, repr=False)  # killer not detected: how well each agent fits
     guess_team: str | None = None
+    victim_team: str | None = None
 
     @property
     def environment(self) -> bool:
         return self.killer is None and self.victim is not None
+
+    @property
+    def victim_side(self) -> str | None:
+        """The victim's team, worked out from the killer's when only that one was read."""
+        if self.victim_team or self.killer_team is None or self.kind != "kill":
+            return self.victim_team or self.killer_team
+        return "enemy" if self.killer_team == "ally" else "ally"
 
 
 @dataclass
@@ -186,10 +197,13 @@ def parse_row(row: list[Det], me_boxes: Sequence[Det] = (), crop: np.ndarray | N
 
     killer = victim = None
     if len(agents) >= 2:
-        victim = agents[-1]
+        # The victim is right of the kill icon. If every agent is left of it, the victim was missed in this frame
+        # and these are the killer and the assists.
+        if mid_x0 is None or agents[-1].cx > mid_x0:
+            victim = agents[-1]
         # Assist portraits stack to the FAR LEFT of the killer portrait in Valorant's HUD.
         # Pick the rightmost agent sitting to the left of the kill icon as the true killer.
-        left_candidates = [a for a in agents[:-1] if mid_x0 is None or a.cx < mid_x0]
+        left_candidates = [a for a in agents if a is not victim and (mid_x0 is None or a.cx < mid_x0)]
         killer = left_candidates[-1] if left_candidates else agents[0]
     elif len(agents) == 1:
         a = agents[0]
@@ -243,7 +257,8 @@ def parse_row(row: list[Det], me_boxes: Sequence[Det] = (), crop: np.ndarray | N
         killer=killer.cls if killer else None, victim=victim.cls if victim else None, icon=icon,
         headshot=any(d.cls == "headshot" for d in between), wallbang=any(d.cls == "wallbang" for d in between),
         numeral=numeral, is_me=is_me, kind=kind, killer_team=kteam, y=y,
-        conf=float(np.mean([d.conf for d in row])), dets=row, assists=assists, guess=guess, guess_team=guess_team)
+        conf=float(np.mean([d.conf for d in row])), dets=row, assists=assists, guess=guess, guess_team=guess_team,
+        victim_team=vteam)
 
 
 def parse_frame(dets: Sequence[Det], crop: np.ndarray | None = None) -> list[FeedRow]:
@@ -283,6 +298,34 @@ def _same_event(e: Event, r: FeedRow, y_tol: float, strict: bool = True) -> bool
     return True
 
 
+def _new_side_from(rows: list[FeedRow]) -> int | None:
+    """Where a tracked row became the same kill by the other team: index of its first sighting, None if it didn't.
+
+    One sighting on the other side is a misread colour, so it takes two in a row, after two that agree with each other.
+    """
+    known = [(i, r.victim_side) for i, r in enumerate(rows) if r.victim_side]
+    if len(known) < 4 or known[-1][1] != known[-2][1]:
+        return None
+    before = [side for _, side in known[:-2]]
+    old = len(before) - before.count(known[-1][1])
+    return known[-2][0] if old >= 2 and old > len(before) / 2 else None
+
+
+def _revived_since(e: Event, r: FeedRow, t: float, rows: list[FeedRow], events: list[Event]) -> bool:
+    """Whether r is the victim's next death after a revive, and not e's own row still up.
+
+    New rows come in at the bottom and the oldest go first, so e's row is above the revive's and gone before it.
+    """
+    # a single revive sighting can be a misread kill row
+    revives = [x for x in events if x.kind == "revive" and x.victim == r.victim and x.t > e.t and x.frames >= 2]
+    if not revives:
+        return False
+    shown = [q.y for q in rows if q.kind == "revive" and q.victim == r.victim]
+    if shown:
+        return r.y > max(shown)
+    return t - e.t > ROW_S and any(x.t_last > e.t_last for x in revives)
+
+
 def _consensus(votes: Counter[str], conf_sum: dict[str, float], fallback: str | None = None) -> str | None:
     if not votes:
         return fallback
@@ -299,61 +342,92 @@ def track(frames: Iterable[tuple[float, list[FeedRow]]], gap: float = 3.0,
     sightings: dict[int, list[FeedRow]] = {}
     seen_at: dict[int, list[tuple[float, float]]] = {}
 
-    def _vote(ev_id: int, field_name: str, val: str | None, weight: float) -> None:
+    def _vote(ev_id: int, field_name: str, val: str | int | None, weight: float) -> None:
         if val is None:
             return
         cnt, csum = votes_by_id[ev_id][field_name]
         cnt[val] += 1
         csum[val] = csum.get(val, 0.0) + max(0.01, float(weight))
 
+    def _open(t: float, r: FeedRow) -> Event:
+        e = Event(t=t, t_last=t, killer=r.killer, victim=r.victim, icon=r.icon, kind=r.kind,
+                  headshot=r.headshot, wallbang=r.wallbang, is_me=r.is_me,
+                  killer_team=r.killer_team, numeral=r.numeral, frames=0)
+        votes_by_id[id(e)] = {k: (Counter(), {}) for k in
+                              ("killer", "kind", "killer_team", "icon", "victim_side", "numeral")}
+        sightings[id(e)], seen_at[id(e)] = [], []
+        return e
+
+    def _add(e: Event, t: float, r: FeedRow) -> None:
+        e.t_last = t
+        e.y_last = r.y
+        e.frames += 1
+        w = r.conf if r.conf > 0 else 0.5
+        for name in votes_by_id[id(e)]:
+            _vote(id(e), name, getattr(r, name), w)
+        votes = votes_by_id[id(e)]
+        e.killer = _consensus(*votes["killer"], fallback=e.killer)
+        e.kind = _consensus(*votes["kind"], fallback=e.kind) or e.kind
+        e.killer_team = _consensus(*votes["killer_team"], fallback=e.killer_team)
+        e.icon = _consensus(*votes["icon"], fallback=e.icon)
+        e.numeral = _consensus(*votes["numeral"], fallback=e.numeral)
+        sightings[id(e)].append(r)
+        seen_at[id(e)].append((t, r.y))
+        e.headshot |= r.headshot
+        e.wallbang |= r.wallbang
+        e.is_me |= r.is_me
+
+    def _replay(seen: list[tuple[float, FeedRow]]) -> Event:
+        e = _open(*seen[0])
+        for t, r in seen:
+            _add(e, t, r)
+        return e
+
+    def _against(e: Event, r: FeedRow) -> int:
+        """How many more of e's sightings put the victim on the other side than on r's; 0 if r's side is unread."""
+        sides = votes_by_id[id(e)]["victim_side"][0]
+        return sides.total() - 2 * sides[r.victim_side] if r.victim_side else 0
+
+    t_prev, step = -np.inf, np.inf
     for t, rows in frames:
-        open_ = [e for e in open_ if t - e.t_last <= HIDDEN_S]
+        step, t_prev = min(step, t - t_prev), t
+        # a row up in every frame since it came up is one row, however long: the feed is frozen (pause, video stall)
+        open_ = [e for e in open_ if t - e.t_last <= HIDDEN_S
+                 and (t - e.t <= MAX_AGE_S or t - e.t <= (e.frames + 0.5) * step)]
         used: set[int] = set()
-        for r in rows:
+        for n, r in enumerate(rows):
+            free = [e for e in open_ if id(e) not in used and not _revived_since(e, r, t, rows, events)]
+            recent = [e for e in free if t - e.t_last <= gap]
+            # both teams can have the same kill up at once: when one of those rows is gone, r is the one
+            # whose colours fit best
+            left = sum(q.victim == r.victim and q.kind != "revive" for q in rows[n:])
+            if left < sum(e.victim == r.victim and e.kind != "revive" for e in recent):
+                recent.sort(key=lambda e: _against(e, r))
             # Prefer exact (killer, victim, kind) match first; fall back to flicker-tolerant banner match
-            recent = [e for e in open_ if id(e) not in used and t - e.t_last <= gap]
             match = next((e for e in recent if _same_event(e, r, y_tol, strict=True)), None)
             if match is None:
                 match = next((e for e in recent if _same_event(e, r, y_tol, strict=False)), None)
             if match is None:
                 # the end-of-match banner can hide a row for longer than the gap; only the very same row comes back
-                match = next((e for e in open_ if id(e) not in used and t - e.t <= HIDDEN_MAX_AGE_S
-                              and (e.killer_team, e.icon) == (r.killer_team, r.icon) and _same_event(e, r, y_tol)
+                match = next((e for e in free if (e.killer_team, e.icon) == (r.killer_team, r.icon)
+                              and _against(e, r) <= 0 and _same_event(e, r, y_tol)
                               and not any(x.kind == "revive" and x.victim == r.victim and x.t >= e.t for x in events)),
                              None)
             if match is None:
-                match = Event(t=t, t_last=t, killer=r.killer, victim=r.victim, icon=r.icon, kind=r.kind,
-                              headshot=r.headshot, wallbang=r.wallbang, is_me=r.is_me,
-                              killer_team=r.killer_team, numeral=r.numeral, frames=0)
+                match = _open(t, r)
                 events.append(match)
                 open_.append(match)
-                votes_by_id[id(match)] = {
-                    "killer": (Counter(), {}),
-                    "kind": (Counter(), {}),
-                    "killer_team": (Counter(), {}),
-                    "icon": (Counter(), {}),
-                }
-            ev_id = id(match)
-            used.add(ev_id)
-            match.t_last = t
-            match.y_last = r.y
-            match.frames += 1
-            w = r.conf if r.conf > 0 else 0.5
-            _vote(ev_id, "killer", r.killer, w)
-            _vote(ev_id, "kind", r.kind, w)
-            _vote(ev_id, "killer_team", r.killer_team, w)
-            _vote(ev_id, "icon", r.icon, w)
-
-            match.killer = _consensus(*votes_by_id[ev_id]["killer"], fallback=match.killer)
-            match.kind = _consensus(*votes_by_id[ev_id]["kind"], fallback=match.kind) or match.kind
-            match.killer_team = _consensus(*votes_by_id[ev_id]["killer_team"], fallback=match.killer_team)
-            match.icon = _consensus(*votes_by_id[ev_id]["icon"], fallback=match.icon)
-            sightings.setdefault(ev_id, []).append(r)
-            seen_at.setdefault(ev_id, []).append((t, r.y))
-            match.headshot |= r.headshot
-            match.wallbang |= r.wallbang
-            match.is_me |= r.is_me
-            match.numeral = match.numeral or r.numeral
+            _add(match, t, r)
+            start = _new_side_from(sightings[id(match)])
+            if start is not None:
+                # the other team's row took this one's place, so this one is gone
+                seen = [(at, q) for (at, _), q in zip(seen_at[id(match)], sightings[id(match)])]
+                old, new = _replay(seen[:start]), _replay(seen[start:])
+                events[next(i for i, e in enumerate(events) if e is match)] = old
+                events.append(new)
+                open_ = [e for e in open_ if e is not match] + [new]
+                match = new
+            used.add(id(match))
     clear = {id(e) for e in events if any(_read_clearly(r) for r in sightings[id(e)])}
     events = _drop_misreads(events, seen_at, clear, y_tol)
     for e in events:
@@ -374,6 +448,11 @@ def _read_clearly(r: FeedRow) -> bool:
     return all(d.conf >= 0.5 for d in r.dets if d.cls in (r.killer, r.victim))
 
 
+def _describe(e: Event) -> str:
+    return (f"t={e.t:.2f} {e.kind} {e.killer} ({e.killer_team}) > {e.icon} > {e.victim} "
+            f"y={e.y_last:.0f} frames={e.frames}")
+
+
 def _drop_misreads(events: list[Event], seen_at: dict[int, list[tuple[float, float]]], clear: set[int],
                    y_tol: float) -> list[Event]:
     """Drop events that are really another row, read wrong while something covered it (a stats graph, a bright wall).
@@ -381,6 +460,7 @@ def _drop_misreads(events: list[Event], seen_at: dict[int, list[tuple[float, flo
     Rows stay up for ROW_S and only move up. So if a row by the same killer with the same gun is missing from the one
     frame this was seen in, and this sits where it should be, it is that row. When the portraits were never read
     clearly the names and gun prove nothing, so only the place, time and team have to fit.
+    Each dropped event is logged at DEBUG level with the row it was taken for.
     """
     def stands_in(x: Event, e: Event) -> bool:
         if x.killer_team and e.killer_team and x.killer_team != e.killer_team:
@@ -407,6 +487,7 @@ def _drop_misreads(events: list[Event], seen_at: dict[int, list[tuple[float, flo
         if not brief or real is None:
             out.append(x)
         else:
+            log.debug("dropped misread: %s -> %s", _describe(x), _describe(real))
             real.t = min(real.t, x.t)
     return out
 
@@ -416,10 +497,11 @@ def _count_multikills(events: list[Event], window: float) -> None:
     for e in sorted(events, key=lambda e: e.t):
         if e.kind != "kill" or e.killer is None:
             continue
-        key = (e.killer, e.killer_team)
+        # agent_veto_ult is the same player as agent_veto
+        key = (e.killer.removesuffix("_ult"), e.killer_team)
         prev = last.get(key)
         n = prev[1] + 1 if prev and e.t - prev[0] <= window else 1
-        if e.numeral:
-            n = e.numeral
+        if e.numeral:  # can reveal missed kills, but IV and V are often misread as III, so it never lowers the count
+            n = max(n, e.numeral)
         e.multikill = n
         last[key] = (e.t, n)

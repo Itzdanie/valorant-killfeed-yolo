@@ -19,7 +19,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--index", type=Path, default=Path("data/clip_index.csv"))
     ap.add_argument("--out", type=Path, default=Path("data/clip_pools.json"))
-    ap.add_argument("--gap-min", type=float, default=30.0)
+    ap.add_argument("--gap-min", type=float, default=90.0)
     ap.add_argument("--per-session", type=int, default=3)
     ap.add_argument("--min-dur", type=float, default=20.0)
     ap.add_argument("--max-dur", type=float, default=120.0)
@@ -31,8 +31,11 @@ def main() -> None:
         raise SystemExit(f"{args.out} exists; pools are fixed once assigned (use --force to overwrite)")
 
     rng = random.Random(args.seed)
-    clips = [c for c in read_index(args.index) if args.min_dur <= c.duration <= args.max_dur and c.recorded]
-    groups = group_sessions(clips, args.gap_min)
+    # Group before the length filter: a clip too short or long to use still links the two halves of its match.
+    dated = sorted((c for c in read_index(args.index) if c.recorded), key=lambda c: c.recorded)
+    groups = [[c for c in g if args.min_dur <= c.duration <= args.max_dur]
+              for g in group_sessions(dated, args.gap_min)]
+    groups = [g for g in groups if g]
     rng.shuffle(groups)
 
     # Hand whole sessions to whichever pool is furthest from its target, so one match
@@ -66,7 +69,7 @@ def main() -> None:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(out, indent=1), encoding="utf-8")
 
-    print(f"{len(clips)} eligible clips in {len(groups)} sessions")
+    print(f"{sum(len(g) for g in groups)} eligible clips in {len(groups)} sessions")
     for p, items in assign.items():
         months = Counter(i["recorded"][:7] for i in items)
         print(f"  {p:10s} {len(items):3d} clips, {len({i['session'] for i in items})} sessions, "

@@ -16,6 +16,7 @@ from kfd import DEFAULT_WEIGHTS
 from kfd.classes import short_name
 from kfd.events import Det, detect_rows
 from kfd.frames import CANON_H, CANON_W, crop_feed
+from kfd.model import load_yolo
 
 
 def font(size: int):
@@ -86,13 +87,11 @@ def main() -> None:
     ap.add_argument("--crop-done", action="store_true", help="--image is already a canonical feed crop")
     args = ap.parse_args()
 
-    from ultralytics import YOLO
-
     img = Image.open(args.image).convert("RGB")
     crop = img if args.crop_done else crop_feed(img)
     if crop.size != (CANON_W, CANON_H):
         raise SystemExit(f"feed crop is {crop.size}, expected {(CANON_W, CANON_H)}")
-    model = YOLO(str(args.weights))
+    model = load_yolo(args.weights)
     dets, rows = detect_rows(model, np.asarray(crop), args.conf, args.imgsz, agnostic=not args.per_class_nms)
 
     vis = annotate(crop, [d for d in dets if d.cls != "me_row"])

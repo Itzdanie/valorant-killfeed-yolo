@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from kfd.classes import CLASS_NAMES, read_yolo_labels
+from kfd.model import load_yolo
 
 
 def main() -> None:
@@ -22,14 +23,12 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("deliverables/test_metrics_abc.json"))
     args = ap.parse_args()
 
-    from ultralytics import YOLO
-
     inst = Counter()
     for f in (args.data.parent / "labels" / args.split).glob("*.txt"):
         inst.update(CLASS_NAMES[c] for c, *_ in read_yolo_labels(f))
     out: dict = {"split": args.split, "instances": dict(inst)}
     for run in args.runs:
-        model = YOLO(str(run / "weights" / "best.pt"))
+        model = load_yolo(run / "weights" / "best.pt")
         r = model.val(data=str(args.data), imgsz=args.imgsz, split=args.split, batch=8, device=args.device,
                       conf=0.001, project="runs/eval", name=f"{run.name}_{args.split}", exist_ok=True,
                       plots=True, verbose=False)

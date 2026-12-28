@@ -3,7 +3,9 @@
 import csv
 import json
 import re
+import shutil
 import subprocess
+import tempfile
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields
@@ -26,6 +28,13 @@ class ClipInfo:
     recorded: str  # ISO datetime from the file name
 
 
+def require_ffmpeg() -> None:
+    """Stop with a clear message if the ffmpeg tools aren't installed."""
+    missing = [tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None]
+    if missing:
+        raise SystemExit(f"{' and '.join(missing)} not found; install ffmpeg and put it on the PATH")
+
+
 def probe(path: Path) -> ClipInfo | None:
     cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0",
            "-show_entries", "format=duration:stream=width,height,r_frame_rate", "-of", "json", str(path)]
@@ -36,6 +45,8 @@ def probe(path: Path) -> ClipInfo | None:
     if not j.get("streams"):
         return None
     s = j["streams"][0]
+    if not (s.get("width") and s.get("height")):  # no picture could be decoded; ffmpeg would make up black frames
+        return None
     num, den = (float(x) for x in s["r_frame_rate"].split("/"))
     m = re.search(r"(\d{14})", path.stem)
     rec = datetime.strptime(m.group(1), "%Y%m%d%H%M%S").isoformat() if m else ""
@@ -87,20 +98,24 @@ def group_sessions(clips: list[ClipInfo], gap_min: float) -> list[list[ClipInfo]
 def extract_every(clip, step: float, duration: float, out_dir: Path, stem: str) -> list[Path]:
     """One frame every `step` seconds in a single ffmpeg pass, named <stem>_t<sec>.png."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob(f"{stem}_t*.png"):
-        old.unlink()
-    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vf", f"fps=1/{step}",
-           "-start_number", "0", str(out_dir / f"{stem}_tmp_%05d.png")]
-    subprocess.run(cmd, capture_output=True, text=True, check=True)
+    own_frame = re.compile(re.escape(stem) + r"_t\d+\.\d\d\.png")
+    for old in list(out_dir.iterdir()):
+        if own_frame.fullmatch(old.name):
+            old.unlink()
     outs = []
-    for p in sorted(out_dir.glob(f"{stem}_tmp_*.png")):
-        t = int(p.stem.rsplit("_", 1)[1]) * step
-        if t > duration:
-            p.unlink()
-            continue
-        dst = out_dir / f"{stem}_t{t:07.2f}.png"
-        p.replace(dst)
-        outs.append(dst)
+    # The stem may contain % or glob characters, and other clips may be writing to out_dir at the same time,
+    # so ffmpeg writes plain numbered files to a private folder (inside out_dir, so the move is a rename).
+    with tempfile.TemporaryDirectory(dir=out_dir, prefix=".extract_") as tmp:
+        cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vf", f"fps=1/{step}",
+               "-start_number", "0", tmp.replace("%", "%%") + "/%05d.png"]
+        subprocess.run(cmd, capture_output=True, text=True, check=True)
+        for p in sorted(Path(tmp).iterdir()):
+            t = int(p.stem) * step
+            if duration and t > duration:  # 0 = not in the file's header
+                continue
+            dst = out_dir / f"{stem}_t{t:07.2f}.png"
+            p.replace(dst)
+            outs.append(dst)
     return outs
 
 
@@ -155,7 +170,7 @@ def feed_crops(clip, info: ClipInfo, step: float = 1.0,
             raw, t = proc.stdout.read(w * h * 3), n * step
             if len(raw) < w * h * 3:
                 break
-            if t > info.duration:
+            if info.duration and t > info.duration:  # 0 = not in the file's header
                 return
             img = Image.frombuffer("RGB", (w, h), raw)
             if not any(a <= t <= b for a, b in stretched):

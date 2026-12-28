@@ -2,6 +2,7 @@
 
 import cv2
 import numpy as np
+import pytest
 
 from kfd.assists import AGENTS, PLATE, REACH, assist_scores, guess_killer, pick_assists, plate_team, portrait
 from kfd.events import Det, FeedRow, parse_row, track
@@ -51,6 +52,13 @@ def test_narrow_killer_box_still_reads():
 def test_killer_at_the_edge_does_not_crash():
     rgb, box = feed(x=10, y=2)
     assert read(rgb, box, "agent_omen", "ally") == []
+
+
+@pytest.mark.parametrize("cut", [2, 3, 4])
+def test_killer_partly_past_the_left_edge_is_not_readable(cut):
+    rgb, _ = feed(x=0)
+    rgb[60:99, :78 - cut] = portrait("agent_omen", "ally", 78, 39)[:, cut:]
+    assert assist_scores(rgb, (0, 59, 77 - cut, 100), "agent_omen", "ally") is None
 
 
 def test_scores_are_averaged_and_the_slot_beside_the_killer_needs_less():

@@ -10,7 +10,7 @@ import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from kfd.frames import extract_every
+from kfd.frames import extract_every, require_ffmpeg
 
 
 def main() -> None:
@@ -21,6 +21,7 @@ def main() -> None:
     ap.add_argument("--real-step", type=float, default=1.0)
     ap.add_argument("--workers", type=int, default=6)
     args = ap.parse_args()
+    require_ffmpeg()
 
     pools = json.loads(args.pools.read_text(encoding="utf-8"))["pools"]
     if args.out.exists():

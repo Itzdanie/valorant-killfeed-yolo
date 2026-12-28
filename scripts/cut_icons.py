@@ -1,6 +1,6 @@
-"""Cut white icon glyphs out of labelled real crops, for use as extra renderer art (train/val only).
+"""Cut white icon glyphs out of labelled real crops, for use as extra renderer art (train split only).
 
-    python scripts/cut_icons.py --data data/real_v1 data/rare_v1 --splits train val
+    python scripts/cut_icons.py --data data/real_v1 data/rare_v1 --splits train
 """
 
 import argparse
@@ -42,7 +42,10 @@ def cutout(crop: Image.Image, scale: int = 4) -> Image.Image | None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--data", type=Path, nargs="+", default=[Path("data/real_v1")])
-    ap.add_argument("--splits", nargs="+", default=["train"])
+    ap.add_argument("--splits", nargs="+", default=["train"], choices=["train", "val"],
+                    help="splits to cut from; test is never allowed, val needs --allow-val (default: train)")
+    ap.add_argument("--allow-val", action="store_true",
+                    help="permit --splits val; its icons then leak into training, so val scores can't be trusted")
     ap.add_argument("--prefixes", nargs="+", default=list(DEFAULT_PREFIXES))
     ap.add_argument("--exclude", nargs="*", default=["special_revive"],
                     help="classes not to cut (revive rows already use a matching icon)")
@@ -50,7 +53,8 @@ def main() -> None:
     ap.add_argument("--margin", type=int, default=3)
     ap.add_argument("--out", type=Path, default=Path("data/icons_real"))
     args = ap.parse_args()
-    assert "test" not in args.splits, "test images must never feed training data"
+    if "val" in args.splits and not args.allow_val:
+        ap.error("val icons would leak into the synthetic training data; pass --allow-val to cut them anyway")
 
     for old in args.out.glob("*/*.png"):
         old.unlink()

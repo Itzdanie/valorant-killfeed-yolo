@@ -72,7 +72,8 @@ python scripts/log_events.py --csv runs/events.csv --min-multikill 3
 
 Filters: `--killer`, `--victim`, `--icon`, `--killer-team`, `--kind`, `--headshot`, `--me` (my
 kills), `--min-multikill`. It samples one frame per second, about 5 s per 30-60 s clip on my CPU.
-On the 5 event-test clips its output is identical to `eval_events.py`'s.
+On the 5 event-test clips its output is identical to `eval_events.py`'s. With `--clips`, `-v` also
+logs each row dropped as a misread, and the row it was taken for, to stderr.
 
 The `assists` column doesn't come from the model, which is trained to ignore those small portraits.
 `src/kfd/assists.py` compares the pixels left of the killer with the game's agent art, averaged over
@@ -91,7 +92,10 @@ there without the option and 3 with it. Kills made while a menu covers the feed 
 1. **Splits and crop.** 72 of my Medal clips (1280×720, 60 fps) are grouped into play sessions,
    and each session goes into exactly one pool: `bg` (24 clips), `real_train` (24), `real_val`
    (8) or `real_test` (16). The scripts and `tests/` both check that no clip or session is in two
-   pools. Every frame is cropped to the feed and resized to 1024×435, so a row is always about
+   pools. Sessions are built from every dated clip, including clips outside the length limits,
+   and split wherever two recordings are more than 90 minutes apart (the old default was 30). Pools made
+   before this change used the old grouping, so rerunning these commands can assign clips differently.
+   Every frame is cropped to the feed and resized to 1024×435, so a row is always about
    39 px tall, in training and at inference (`kfd.frames.crop_feed`).
 2. **Run A, synthetic only.** Rendered rows (0–6 per image) are scaled, blurred, JPEG-compressed
    and pasted onto background frames whose feed is empty. Frames with real rows would teach the
@@ -114,8 +118,8 @@ there without the option and 3 with it. Kills made while a menu covers the feed 
    `kill` otherwise; a victim with no killer is an environment kill. Rows are tracked across
    frames (they can vanish for up to 3 s, or 5 s if the very same row comes back, and only move up),
    and each event is timed at the first frame its row appears. A row seen for one frame where
-   another row should be is that row misread, so it isn't counted. Multikills count kills by one player within 15 s, unless the
-   kill-streak numeral is visible.
+   another row should be is that row misread, so it isn't counted. Multikills count kills by one player within 15 s; a
+   visible kill-streak numeral can raise that count but never lower it.
 
 ## Results
 
@@ -203,6 +207,7 @@ python scripts/export_zip.py    --src data/synth --out data/export/synth_v1.zip
 # 4. real set: select frames, pre-label with Run A, correct in Roboflow, import
 python scripts/select_real.py   --frames data/frames --out data/real
 python scripts/export_prelabels.py --weights runs/runA_synth/weights/best.pt --out data/labeling
+# (the import stops if a selected frame isn't in the export; my export lacks one, so it needs --allow-missing)
 python scripts/import_roboflow.py --zip data/labeling/export_v1.zip --out data/real_v1
 
 # 5. Run B: replay set + zip, then the Run B cells of the notebook
@@ -218,7 +223,7 @@ python scripts/mine_rare.py     --pools data/clip_pools_rare.json --weights runs
 python scripts/build_rare_set.py --mined data/rare --pools data/clip_pools_rare.json --out data/rare_real --max 185 25 104
 python scripts/export_prelabels.py --weights runs/runB_real_ft/weights/best.pt --real data/rare_real --out data/labeling_rare
 python scripts/import_roboflow.py --zip data/labeling_rare/export_v1.zip --real data/rare_real --out data/rare_v1
-python scripts/cut_icons.py     --data data/real_v1 data/rare_v1 --splits train val --out data/icons_real
+python scripts/cut_icons.py     --data data/real_v1 data/rare_v1 --splits train --out data/icons_real
 python scripts/make_synth.py    --n 1500 --val-frac 0 --p-ability 0.45 --p-special 0.08 --p-revive 0.04 --p-teamkill 0.05 --p-numeral 0.15 --extra-assets data/icons_real --p-extra 0.6 --seed 2 --out data/rare_synth
 python scripts/export_zip.py    --src data/real_v1 data/rare_v1 data/rare_synth --names real rare rare_synth --out data/export/rare_v1.zip
 # then the Run C cells of the notebook
@@ -244,11 +249,12 @@ an ability icon.
 src/kfd/        render.py (generator wrapper -> image + boxes), classes.py (class list from asset names,
                 YOLO label files), composite.py (rows onto real frames), frames.py (clip index, play
                 sessions, frame manifest, ffmpeg sampling, canonical crop), feed_activity.py
-                (empty-feed / team-colour test), events.py (detector call -> rows -> events)
+                (empty-feed / team-colour test), events.py (detector call -> rows -> events),
+                model.py (safe loading of .pt weights)
 scripts/        one script per pipeline step (see "How to reproduce")
 configs/        classes.txt (91 classes, fixed ids; `python -m kfd.classes` rewrites it)
 notebooks/      train_colab.ipynb (Runs A, B and C, plus evaluation, on Colab)
-tests/          box bounds, label format, clip-split leaks, Roboflow import, event logic
+tests/          box bounds, label format, clip-split leaks, Roboflow import, event logic, safe weight loading
 docs/figures/   the figures in this README
 third_party/    the kill-feed generator (modified copy), with CREDIT.md
 demo.py         one frame in -> annotated image + event list out
