@@ -6,6 +6,7 @@
 
 import argparse
 import csv
+import logging
 import subprocess
 from pathlib import Path
 
@@ -86,6 +87,7 @@ def main() -> None:
     ap.add_argument("--imgsz", type=int, default=1024)
     ap.add_argument("--stretched", type=span, nargs="*", default=(), metavar="START-END",
                     help="seconds where the game ran at a stretched 4:3 resolution, e.g. 1106-1714 (all clips)")
+    ap.add_argument("-v", "--verbose", action="store_true", help="log the rows dropped as misreads (to stderr)")
     q = ap.add_argument_group("filters (print matching events)")
     q.add_argument("--killer")
     q.add_argument("--victim")
@@ -96,6 +98,9 @@ def main() -> None:
     q.add_argument("--me", action="store_true", help="only my own kill rows")
     q.add_argument("--min-multikill", type=int, default=1)
     args = ap.parse_args()
+    if args.verbose:
+        logging.basicConfig(format="%(name)s: %(message)s")
+        logging.getLogger("kfd").setLevel(logging.DEBUG)
 
     if args.clips:
         require_ffmpeg()
@@ -105,6 +110,7 @@ def main() -> None:
         clips = clip_paths(args.clips, args.glob)
         rows, skipped = [], 0
         for i, c in enumerate(clips, 1):
+            logging.getLogger("kfd").debug("clip %s", c)  # dropped-row times are relative to this clip
             ev = clip_events(model, c, args.step, args.conf, args.imgsz, args.stretched)
             if ev is None:
                 skipped += 1

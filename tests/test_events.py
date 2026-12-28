@@ -1,5 +1,6 @@
 """Event logic: rows, roles, kinds (from rendered rows) and tracking across frames."""
 
+import logging
 import random
 
 import numpy as np
@@ -240,6 +241,30 @@ def test_one_frame_misreads_of_a_visible_row_are_dropped():
     down = {"kind": "revive"}
     assert seq((22, 104, down), (23, 58, down), (24, 58, down), (25, 58, down), (26, 58, {})) == [
         (22, "revive", fr().victim)]
+
+
+def test_dropped_misreads_are_logged_with_the_row_they_fold_into(caplog):
+    omen, yoru = {"victim": "agent_omen"}, {"victim": "agent_yoru"}
+    frames = (10, 196, yoru), (12, 150, omen), (13, 104, omen)
+    quiet = seq(*frames)
+    assert not caplog.records  # silent unless the caller asks for DEBUG
+    with caplog.at_level(logging.DEBUG, logger="kfd.events"):
+        assert seq(*frames) == quiet == [(10, "kill", "agent_omen")]
+    (rec,) = caplog.records
+    assert (rec.name, rec.levelno) == ("kfd.events", logging.DEBUG)
+    dropped, real = rec.getMessage().split(" -> ")
+    for part in ("t=10.00", "kill", "agent_jett", "weapon_vandal", "agent_yoru", "frames=1"):
+        assert part in dropped
+    # the real row's own first sighting, not the time it takes over from the misread
+    for part in ("t=12.00", "kill", "agent_jett", "weapon_vandal", "agent_omen", "frames=2"):
+        assert part in real
+
+
+def test_kept_rows_are_not_logged_as_dropped(caplog):
+    omen, yoru = {"victim": "agent_omen"}, {"victim": "agent_yoru"}
+    with caplog.at_level(logging.DEBUG, logger="kfd.events"):
+        assert len(seq((10, 57, omen), (11, 57, omen), (12, 104, yoru))) == 2
+    assert not caplog.records
 
 
 def test_a_new_kill_seen_once_is_kept():

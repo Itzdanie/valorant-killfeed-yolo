@@ -1,13 +1,17 @@
 """CSV filters in scripts/log_events.py."""
 
 import importlib.util
+import logging
+import sys
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
 
 from kfd.classes import ASSET_PREFIXES, short_name
+from kfd.events import FeedRow
 from kfd.frames import load_crop
 
 spec = importlib.util.spec_from_file_location("log_events", Path(__file__).parents[1] / "scripts" / "log_events.py")
@@ -57,3 +61,26 @@ def test_stretched_frames_are_squeezed_back(tmp_path):
 
 def test_stretched_times():
     assert log_events.span("1106-1714.5") == (1106.0, 1714.5)
+
+
+def test_verbose_shows_dropped_misreads_and_leaves_the_csv_alone(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.NOTSET, logger="kfd")  # so the level --verbose sets is undone afterwards
+    sightings = [(10.0, 196, "agent_yoru"), (12.0, 150, "agent_omen"), (13.0, 104, "agent_omen")]
+    rows = iter([FeedRow("agent_jett", victim, "weapon_vandal", y=y) for _, y, victim in sightings] * 2)
+    monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=lambda weights: None))
+    monkeypatch.setattr(log_events, "probe", lambda clip: SimpleNamespace(clip_id="a", recorded="", duration=13.0))
+    monkeypatch.setattr(log_events, "feed_crops", lambda *a: [(t, None) for t, _, _ in sightings])
+    monkeypatch.setattr(log_events, "may_have_rows", lambda rgb: True)
+    monkeypatch.setattr(log_events, "detect_rows", lambda *a: ([], [next(rows)]))
+
+    def run(name, *flags):
+        monkeypatch.setattr(sys, "argv", ["log_events.py", "--clips", "a.mp4", "--csv", str(tmp_path / name), *flags])
+        log_events.main()
+        return (tmp_path / name).read_bytes()
+
+    quiet = run("quiet.csv")
+    assert not caplog.records
+    assert run("verbose.csv", "--verbose") == quiet
+    clip, dropped = caplog.records  # the clip comes first, so the drops after it can be traced to a video
+    assert (clip.name, clip.getMessage()) == ("kfd", "clip a.mp4")
+    assert dropped.name == "kfd.events" and dropped.getMessage().startswith("dropped misread: t=10.00")
