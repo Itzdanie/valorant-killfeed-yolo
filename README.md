@@ -218,7 +218,7 @@ python scripts/mine_rare.py     --pools data/clip_pools_rare.json --weights runs
 python scripts/build_rare_set.py --mined data/rare --pools data/clip_pools_rare.json --out data/rare_real --max 185 25 104
 python scripts/export_prelabels.py --weights runs/runB_real_ft/weights/best.pt --real data/rare_real --out data/labeling_rare
 python scripts/import_roboflow.py --zip data/labeling_rare/export_v1.zip --real data/rare_real --out data/rare_v1
-python scripts/cut_icons.py     --data data/real_v1 data/rare_v1 --splits train val --out data/icons_real
+python scripts/cut_icons.py     --data data/real_v1 data/rare_v1 --splits train --out data/icons_real
 python scripts/make_synth.py    --n 1500 --val-frac 0 --p-ability 0.45 --p-special 0.08 --p-revive 0.04 --p-teamkill 0.05 --p-numeral 0.15 --extra-assets data/icons_real --p-extra 0.6 --seed 2 --out data/rare_synth
 python scripts/export_zip.py    --src data/real_v1 data/rare_v1 data/rare_synth --names real rare rare_synth --out data/export/rare_v1.zip
 # then the Run C cells of the notebook
