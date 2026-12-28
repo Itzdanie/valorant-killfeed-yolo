@@ -4,6 +4,7 @@ import csv
 import json
 import re
 import subprocess
+import tempfile
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields
@@ -87,20 +88,24 @@ def group_sessions(clips: list[ClipInfo], gap_min: float) -> list[list[ClipInfo]
 def extract_every(clip, step: float, duration: float, out_dir: Path, stem: str) -> list[Path]:
     """One frame every `step` seconds in a single ffmpeg pass, named <stem>_t<sec>.png."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob(f"{stem}_t*.png"):
-        old.unlink()
-    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vf", f"fps=1/{step}",
-           "-start_number", "0", str(out_dir / f"{stem}_tmp_%05d.png")]
-    subprocess.run(cmd, capture_output=True, text=True, check=True)
+    own_frame = re.compile(re.escape(stem) + r"_t\d+\.\d\d\.png")
+    for old in list(out_dir.iterdir()):
+        if own_frame.fullmatch(old.name):
+            old.unlink()
     outs = []
-    for p in sorted(out_dir.glob(f"{stem}_tmp_*.png")):
-        t = int(p.stem.rsplit("_", 1)[1]) * step
-        if t > duration:
-            p.unlink()
-            continue
-        dst = out_dir / f"{stem}_t{t:07.2f}.png"
-        p.replace(dst)
-        outs.append(dst)
+    # The stem may contain % or glob characters, and other clips may be writing to out_dir at the same time,
+    # so ffmpeg writes plain numbered files to a private folder (inside out_dir, so the move is a rename).
+    with tempfile.TemporaryDirectory(dir=out_dir, prefix=".extract_") as tmp:
+        cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vf", f"fps=1/{step}",
+               "-start_number", "0", tmp.replace("%", "%%") + "/%05d.png"]
+        subprocess.run(cmd, capture_output=True, text=True, check=True)
+        for p in sorted(Path(tmp).iterdir()):
+            t = int(p.stem) * step
+            if t > duration:
+                continue
+            dst = out_dir / f"{stem}_t{t:07.2f}.png"
+            p.replace(dst)
+            outs.append(dst)
     return outs
 
 
