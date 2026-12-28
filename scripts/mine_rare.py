@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image
 
 from kfd.events import detect_rows
-from kfd.frames import CANON_H, CANON_W, feed_box
+from kfd.frames import CANON_H, CANON_W, feed_box, require_ffmpeg
 
 LOOKALIKES = {"weapon_sheriff"}
 REASONS = ("ability", "special", "no_icon", "low_conf", "teamkill", "environment", "lookalike")
@@ -73,6 +73,7 @@ def main() -> None:
     ap.add_argument("--imgsz", type=int, default=1024)
     ap.add_argument("--limit", type=int, default=0, help="only the first N clips per pool (testing)")
     args = ap.parse_args()
+    require_ffmpeg()
 
     from ultralytics import YOLO
 

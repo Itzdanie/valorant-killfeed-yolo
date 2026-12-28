@@ -7,7 +7,7 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
-from kfd.frames import index_clips, write_index
+from kfd.frames import index_clips, require_ffmpeg, write_index
 
 
 def main() -> None:
@@ -15,6 +15,7 @@ def main() -> None:
     ap.add_argument("--clips", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=Path("data/clip_index.csv"))
     args = ap.parse_args()
+    require_ffmpeg()
 
     infos = index_clips(args.clips)
     write_index(infos, args.out)

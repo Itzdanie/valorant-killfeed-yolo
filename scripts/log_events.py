@@ -6,13 +6,14 @@
 
 import argparse
 import csv
+import subprocess
 from pathlib import Path
 
 from kfd import DEFAULT_WEIGHTS
 from kfd.classes import short_name
 from kfd.events import detect_rows, track
 from kfd.feed_activity import may_have_rows
-from kfd.frames import feed_crops, probe
+from kfd.frames import feed_crops, probe, require_ffmpeg
 
 COLUMNS = ("clip", "recorded", "t", "time", "kind", "killer", "killer_team", "victim", "icon",
            "headshot", "wallbang", "multikill", "is_me", "path", "assists")
@@ -30,13 +31,25 @@ def span(text: str) -> tuple[float, float]:
     return float(start), float(end)
 
 
-def clip_events(model, clip: Path, step: float, conf: float, imgsz: int, stretched=()) -> list[dict]:
+def clip_events(model, clip: Path, step: float, conf: float, imgsz: int, stretched=()) -> list[dict] | None:
+    """Events of one clip; None if nothing in it could be read."""
     info = probe(clip)
     if info is None:
         print(f"skip (ffprobe failed): {clip}")
-        return []
-    per_frame = [(t, detect_rows(model, rgb, conf, imgsz)[1] if may_have_rows(rgb) else [])
-                 for t, rgb in feed_crops(clip, info, step, stretched)]
+        return None
+    per_frame, failed = [], False
+    try:
+        for t, rgb in feed_crops(clip, info, step, stretched):
+            per_frame.append((t, detect_rows(model, rgb, conf, imgsz)[1] if may_have_rows(rgb) else []))
+    except subprocess.CalledProcessError:  # damaged; keep the kills in the part that could be read
+        failed = True
+    if not per_frame:
+        print(f"skip ({'ffmpeg could not read it' if failed else f'no frames; too short for --step {step:g}'}): {clip}")
+        return None
+    end = per_frame[-1][0]
+    if failed or info.duration - end > 2 * step:
+        length = f"{info.duration:g}" if info.duration else "?"
+        print(f"warning: only read the first {end:g} of {length} s, later kills are missing: {clip}")
     rows = []
     for e in track(per_frame):
         d = e.to_dict()
@@ -85,21 +98,28 @@ def main() -> None:
     args = ap.parse_args()
 
     if args.clips:
+        require_ffmpeg()
         from ultralytics import YOLO
 
         model = YOLO(str(args.weights))
         clips = clip_paths(args.clips, args.glob)
-        rows = []
+        rows, skipped = [], 0
         for i, c in enumerate(clips, 1):
             ev = clip_events(model, c, args.step, args.conf, args.imgsz, args.stretched)
+            if ev is None:
+                skipped += 1
+                continue
             print(f"[{i}/{len(clips)}] {c.name}: {len(ev)} events")
             rows += ev
+        if skipped == len(clips):
+            raise SystemExit(f"no clip could be read; {args.csv} was not written")
         args.csv.parent.mkdir(parents=True, exist_ok=True)
         with args.csv.open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=COLUMNS)
             w.writeheader()
             w.writerows(rows)
-        print(f"wrote {len(rows)} events from {len(clips)} clips -> {args.csv.resolve()}")
+        print(f"wrote {len(rows)} events from {len(clips) - skipped} clips -> {args.csv.resolve()}"
+              + (f" (skipped {skipped})" if skipped else ""))
     else:
         with args.csv.open(encoding="utf-8") as f:
             rows = list(csv.DictReader(f))

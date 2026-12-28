@@ -3,6 +3,7 @@
 import csv
 import json
 import re
+import shutil
 import subprocess
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +27,13 @@ class ClipInfo:
     recorded: str  # ISO datetime from the file name
 
 
+def require_ffmpeg() -> None:
+    """Stop with a clear message if the ffmpeg tools aren't installed."""
+    missing = [tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None]
+    if missing:
+        raise SystemExit(f"{' and '.join(missing)} not found; install ffmpeg and put it on the PATH")
+
+
 def probe(path: Path) -> ClipInfo | None:
     cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0",
            "-show_entries", "format=duration:stream=width,height,r_frame_rate", "-of", "json", str(path)]
@@ -36,6 +44,8 @@ def probe(path: Path) -> ClipInfo | None:
     if not j.get("streams"):
         return None
     s = j["streams"][0]
+    if not (s.get("width") and s.get("height")):  # no picture could be decoded; ffmpeg would make up black frames
+        return None
     num, den = (float(x) for x in s["r_frame_rate"].split("/"))
     m = re.search(r"(\d{14})", path.stem)
     rec = datetime.strptime(m.group(1), "%Y%m%d%H%M%S").isoformat() if m else ""
@@ -95,7 +105,7 @@ def extract_every(clip, step: float, duration: float, out_dir: Path, stem: str) 
     outs = []
     for p in sorted(out_dir.glob(f"{stem}_tmp_*.png")):
         t = int(p.stem.rsplit("_", 1)[1]) * step
-        if t > duration:
+        if duration and t > duration:  # 0 = not in the file's header
             p.unlink()
             continue
         dst = out_dir / f"{stem}_t{t:07.2f}.png"
@@ -155,7 +165,7 @@ def feed_crops(clip, info: ClipInfo, step: float = 1.0,
             raw, t = proc.stdout.read(w * h * 3), n * step
             if len(raw) < w * h * 3:
                 break
-            if t > info.duration:
+            if info.duration and t > info.duration:  # 0 = not in the file's header
                 return
             img = Image.frombuffer("RGB", (w, h), raw)
             if not any(a <= t <= b for a, b in stretched):
