@@ -339,7 +339,7 @@ def track(frames: Iterable[tuple[float, list[FeedRow]]], gap: float = 3.0,
     sightings: dict[int, list[FeedRow]] = {}
     seen_at: dict[int, list[tuple[float, float]]] = {}
 
-    def _vote(ev_id: int, field_name: str, val: str | None, weight: float) -> None:
+    def _vote(ev_id: int, field_name: str, val: str | int | None, weight: float) -> None:
         if val is None:
             return
         cnt, csum = votes_by_id[ev_id][field_name]
@@ -350,7 +350,8 @@ def track(frames: Iterable[tuple[float, list[FeedRow]]], gap: float = 3.0,
         e = Event(t=t, t_last=t, killer=r.killer, victim=r.victim, icon=r.icon, kind=r.kind,
                   headshot=r.headshot, wallbang=r.wallbang, is_me=r.is_me,
                   killer_team=r.killer_team, numeral=r.numeral, frames=0)
-        votes_by_id[id(e)] = {k: (Counter(), {}) for k in ("killer", "kind", "killer_team", "icon", "victim_side")}
+        votes_by_id[id(e)] = {k: (Counter(), {}) for k in
+                              ("killer", "kind", "killer_team", "icon", "victim_side", "numeral")}
         sightings[id(e)], seen_at[id(e)] = [], []
         return e
 
@@ -366,12 +367,12 @@ def track(frames: Iterable[tuple[float, list[FeedRow]]], gap: float = 3.0,
         e.kind = _consensus(*votes["kind"], fallback=e.kind) or e.kind
         e.killer_team = _consensus(*votes["killer_team"], fallback=e.killer_team)
         e.icon = _consensus(*votes["icon"], fallback=e.icon)
+        e.numeral = _consensus(*votes["numeral"], fallback=e.numeral)
         sightings[id(e)].append(r)
         seen_at[id(e)].append((t, r.y))
         e.headshot |= r.headshot
         e.wallbang |= r.wallbang
         e.is_me |= r.is_me
-        e.numeral = e.numeral or r.numeral
 
     def _replay(seen: list[tuple[float, FeedRow]]) -> Event:
         e = _open(*seen[0])
@@ -486,10 +487,11 @@ def _count_multikills(events: list[Event], window: float) -> None:
     for e in sorted(events, key=lambda e: e.t):
         if e.kind != "kill" or e.killer is None:
             continue
-        key = (e.killer, e.killer_team)
+        # agent_veto_ult is the same player as agent_veto
+        key = (e.killer.removesuffix("_ult"), e.killer_team)
         prev = last.get(key)
         n = prev[1] + 1 if prev and e.t - prev[0] <= window else 1
-        if e.numeral:
-            n = e.numeral
+        if e.numeral:  # can reveal missed kills, but IV and V are often misread as III, so it never lowers the count
+            n = max(n, e.numeral)
         e.multikill = n
         last[key] = (e.t, n)

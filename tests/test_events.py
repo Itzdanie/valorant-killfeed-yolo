@@ -95,6 +95,55 @@ def test_multikill_counts_and_numeral_override():
     assert [e.multikill for e in ev] == [1, 2, 3, 1, 1]
 
 
+VICTIMS = ("agent_sage", "agent_raze", "agent_omen", "agent_fade", "agent_kayo")
+
+
+def streak(*kills, step=4):
+    """One kill every `step` seconds, each on a new victim; returns the running multikill counts."""
+    ev = track([(10 + step * i, [fr(victim=v, **kw)]) for i, (v, kw) in enumerate(zip(VICTIMS, kills))],
+               gap=2, multikill_window=15)
+    assert len(ev) == len(kills)
+    return [e.multikill for e in ev]
+
+
+def test_lower_numeral_does_not_downgrade_streak():
+    # IV and V are often misread as III
+    assert streak({}, {}, {}, dict(numeral=3), {}) == [1, 2, 3, 4, 5]
+    assert streak({}, {}, dict(numeral=3), dict(numeral=3), dict(numeral=3)) == [1, 2, 3, 4, 5]
+
+
+def test_numeral_raises_streak_when_kills_were_missed():
+    assert streak({}, dict(numeral=4), {}) == [1, 4, 5]
+
+
+def test_streak_restarts_after_window_with_and_without_numeral():
+    four = [(10 + 4 * i, [fr(victim=v)]) for i, v in enumerate(VICTIMS[:4])]
+    for numeral, want in ((None, 1), (3, 3)):
+        ev = track(four + [(60, [fr(victim="agent_kayo", numeral=numeral)])], gap=2, multikill_window=15)
+        assert [e.multikill for e in ev] == [1, 2, 3, 4, want]
+
+
+def test_one_frame_numeral_misread_is_outvoted():
+    # too low in the first frame, with the earlier kills missed; then too high, which would inflate the whole streak
+    for first, rest in ((3, 4), (5, 3)):
+        frames = [(10 + i, [fr(numeral=n)]) for i, n in enumerate((first, rest, None, rest))]
+        ev = track(frames + [(17, [fr(victim="agent_raze")])], gap=2)
+        assert [(e.numeral, e.multikill) for e in ev] == [(rest, rest), (None, rest + 1)]
+
+
+def test_veto_ult_portrait_continues_streak():
+    veto, ult = dict(killer="agent_veto"), dict(killer="agent_veto_ult")
+    assert streak(veto, ult, ult) == [1, 2, 3]
+    assert streak(ult, veto, ult) == [1, 2, 3]
+    ev = track([(10, [fr(**veto)]), (14, [fr(victim="agent_raze", **ult)])], gap=2)
+    assert [e.killer for e in ev] == ["agent_veto", "agent_veto_ult"]  # reported as detected
+
+
+def test_veto_streaks_stay_separate_per_team():
+    ally, enemy = dict(killer="agent_veto"), dict(killer="agent_veto_ult", killer_team="enemy")
+    assert streak(ally, enemy, dict(ally, killer="agent_veto_ult"), dict(enemy, killer="agent_veto")) == [1, 1, 2, 2]
+
+
 def test_revive_not_counted_in_multikill():
     frames = [(10, [fr(victim="agent_sage")]), (12, [fr(victim="agent_raze", kind="revive")]),
               (14, [fr(victim="agent_omen")])]
