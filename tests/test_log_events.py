@@ -67,7 +67,7 @@ def test_verbose_shows_dropped_misreads_and_leaves_the_csv_alone(tmp_path, monke
     caplog.set_level(logging.NOTSET, logger="kfd")  # so the level --verbose sets is undone afterwards
     sightings = [(10.0, 196, "agent_yoru"), (12.0, 150, "agent_omen"), (13.0, 104, "agent_omen")]
     rows = iter([FeedRow("agent_jett", victim, "weapon_vandal", y=y) for _, y, victim in sightings] * 2)
-    monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=lambda weights: None))
+    monkeypatch.setattr(log_events, "load_yolo", lambda weights: None)
     monkeypatch.setattr(log_events, "probe", lambda clip: SimpleNamespace(clip_id="a", recorded="", duration=13.0))
     monkeypatch.setattr(log_events, "feed_crops", lambda *a: [(t, None) for t, _, _ in sightings])
     monkeypatch.setattr(log_events, "may_have_rows", lambda rgb: True)

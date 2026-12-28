@@ -4,7 +4,6 @@ import importlib.util
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -46,7 +45,7 @@ def damaged(good: Path, out: Path, keep: float) -> Path:
 @pytest.fixture
 def scan(tmp_path, monkeypatch):
     """Run log_events.py on some clips, with a detector that finds nothing. Returns the CSV path."""
-    monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=lambda weights: None))
+    monkeypatch.setattr(log_events, "load_yolo", lambda weights: None)
     monkeypatch.setattr(log_events, "detect_rows", lambda *a: ([], []))
     out = tmp_path / "events.csv"
 

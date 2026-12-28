@@ -15,6 +15,7 @@ from PIL import Image
 
 from kfd.events import detect_rows
 from kfd.frames import CANON_H, CANON_W, feed_box, require_ffmpeg
+from kfd.model import load_yolo
 
 LOOKALIKES = {"weapon_sheriff"}
 REASONS = ("ability", "special", "no_icon", "low_conf", "teamkill", "environment", "lookalike")
@@ -75,12 +76,10 @@ def main() -> None:
     args = ap.parse_args()
     require_ffmpeg()
 
-    from ultralytics import YOLO
-
     with args.index.open(encoding="utf-8") as f:
         size = {r["clip_id"]: (int(r["width"]), int(r["height"])) for r in csv.DictReader(f)}
     pools = json.loads(args.pools.read_text(encoding="utf-8"))["pools"]
-    model = YOLO(str(args.weights))
+    model = load_yolo(args.weights)
     out_rows = []
 
     for pool, items in pools.items():
