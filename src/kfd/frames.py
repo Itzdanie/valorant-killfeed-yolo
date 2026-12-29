@@ -49,7 +49,12 @@ def probe(path: Path) -> ClipInfo | None:
         return None
     num, den = (float(x) for x in s["r_frame_rate"].split("/"))
     m = re.search(r"(\d{14})", path.stem)
-    rec = datetime.strptime(m.group(1), "%Y%m%d%H%M%S").isoformat() if m else ""
+    rec = ""
+    if m:
+        try:
+            rec = datetime.strptime(m.group(1), "%Y%m%d%H%M%S").isoformat()
+        except ValueError:  # 14+ digits that aren't a date, e.g. a Discord ID: no recording date
+            pass
     return ClipInfo(path.stem, str(path), int(s["width"]), int(s["height"]),
                     float(j["format"].get("duration", 0.0)), round(num / den if den else 0.0, 3), rec)
 
