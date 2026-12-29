@@ -41,3 +41,47 @@ def test_digits_that_are_not_a_date_mean_no_recording_date(good, tmp_path, stem)
 
 def test_a_real_date_in_the_name_is_still_read(good):
     assert probe(good).recorded == "2026-12-01T12:00:00"
+
+
+# 2. extract_frames.py must keep the old frames unless the new ones were made
+
+def pools_file(tmp_path, clips):
+    import json
+    pools = tmp_path / "pools.json"
+    pools.write_text(json.dumps({"pools": {"bg": [
+        {"path": str(c), "duration": 4.0, "clip_id": c.stem, "session": "s1"} for c in clips]}}), encoding="utf-8")
+    return pools
+
+
+def old_frames(tmp_path):
+    frames = tmp_path / "frames"
+    (frames / "bg").mkdir(parents=True)
+    (frames / "bg" / "old_t0000.00.png").write_bytes(b"old")
+    (frames / "manifest.csv").write_text("old manifest", encoding="utf-8")
+    return frames
+
+
+def run_extract(monkeypatch, pools, frames):
+    monkeypatch.setattr(sys, "argv", ["extract_frames.py", "--pools", str(pools), "--out", str(frames)])
+    script("extract_frames").main()
+
+
+def test_damaged_clip_keeps_the_old_frames(good, tmp_path, monkeypatch):
+    bad = tmp_path / "20261202120000_bad.mp4"
+    bad.write_bytes(b"not a video")
+    frames = old_frames(tmp_path)
+    with pytest.raises(subprocess.CalledProcessError):
+        run_extract(monkeypatch, pools_file(tmp_path, [good, bad]), frames)
+    assert (frames / "bg" / "old_t0000.00.png").read_bytes() == b"old"
+    assert (frames / "manifest.csv").read_text(encoding="utf-8") == "old manifest"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["20261202120000_bad.mp4", "frames", "pools.json"]
+
+
+def test_successful_extraction_replaces_the_old_frames(good, tmp_path, monkeypatch):
+    frames = old_frames(tmp_path)
+    run_extract(monkeypatch, pools_file(tmp_path, [good]), frames)
+    assert not (frames / "bg" / "old_t0000.00.png").exists()
+    names = sorted(p.name for p in (frames / "bg").iterdir())
+    assert names == [f"{good.stem}_t000{t}.00.png" for t in (0, 2)]
+    assert (frames / "manifest.csv").read_text(encoding="utf-8").startswith("pool,clip_id,session,t,path")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["frames", "pools.json"]
