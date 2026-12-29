@@ -1,6 +1,7 @@
 """File-handling problems: odd clip names, lost frames, reversed --stretched spans, unreadable clips."""
 
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -123,3 +124,33 @@ def test_index_clips_names_the_clips_it_could_not_read(good, tmp_path, monkeypat
     assert str(clips / good.name) not in printed.split("indexed")[1]
     assert "indexed 1 clips" in printed
     assert bad.stem not in out.read_text(encoding="utf-8")
+
+
+# 5. mine_rare.py must report a failed ffmpeg
+
+def mine(tmp_path, monkeypatch, clips):
+    pools = tmp_path / "pools.json"
+    pools.write_text(json.dumps({"pools": {"rare": [{"path": str(c), "clip_id": c.stem} for c in clips]}}),
+                     encoding="utf-8")
+    index = tmp_path / "index.csv"
+    index.write_text("clip_id,width,height\n" + "".join(f"{c.stem},640,360\n" for c in clips), encoding="utf-8")
+    mod = script("mine_rare")
+    monkeypatch.setattr(mod, "load_yolo", lambda weights: None)
+    monkeypatch.setattr(mod, "detect_rows", lambda *a, **k: (None, []))
+    monkeypatch.setattr(sys, "argv", ["mine_rare.py", "--pools", str(pools), "--index", str(index),
+                                     "--out", str(tmp_path / "rare")])
+    mod.main()
+
+
+def test_mine_rare_reports_a_failed_ffmpeg(good, tmp_path, monkeypatch, capsys):
+    bad = tmp_path / "20261202120000_bad.mp4"
+    bad.write_bytes(b"not a video")
+    mine(tmp_path, monkeypatch, [good, bad])
+    printed = capsys.readouterr().out
+    warnings = [line for line in printed.splitlines() if "ffmpeg failed" in line]
+    assert len(warnings) == 1 and warnings[0].startswith("warning: ffmpeg failed") and warnings[0].endswith(str(bad))
+
+
+def test_mine_rare_is_quiet_when_ffmpeg_succeeds(good, tmp_path, monkeypatch, capsys):
+    mine(tmp_path, monkeypatch, [good])
+    assert "ffmpeg failed" not in capsys.readouterr().out
