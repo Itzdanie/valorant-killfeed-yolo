@@ -18,6 +18,10 @@ def main() -> None:
     require_ffmpeg()
 
     infos = index_clips(args.clips)
+    indexed = {c.path for c in infos}
+    for clip in sorted(args.clips.glob("*.mp4")):
+        if str(clip) not in indexed:
+            print(f"skip (could not read): {clip}")
     write_index(infos, args.out)
     res = Counter(f"{c.width}x{c.height}" for c in infos)
     print(f"indexed {len(infos)} clips -> {args.out.resolve()}")

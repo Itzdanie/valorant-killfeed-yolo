@@ -105,3 +105,21 @@ def test_reversed_stretched_span_stops_the_command_line(monkeypatch, capsys):
         log_events.main()
     assert e.value.code == 2
     assert "end is before the start" in capsys.readouterr().err
+
+
+# 4. index_clips.py must name the clips it can't read
+
+def test_index_clips_names_the_clips_it_could_not_read(good, tmp_path, monkeypatch, capsys):
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    (clips / good.name).write_bytes(good.read_bytes())
+    bad = clips / "20261202120000_bad.mp4"
+    bad.write_bytes(b"not a video")
+    out = tmp_path / "index.csv"
+    monkeypatch.setattr(sys, "argv", ["index_clips.py", "--clips", str(clips), "--out", str(out)])
+    script("index_clips").main()
+    printed = capsys.readouterr().out
+    assert f"skip (could not read): {bad}" in printed
+    assert str(clips / good.name) not in printed.split("indexed")[1]
+    assert "indexed 1 clips" in printed
+    assert bad.stem not in out.read_text(encoding="utf-8")
