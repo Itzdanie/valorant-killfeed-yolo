@@ -85,3 +85,23 @@ def test_successful_extraction_replaces_the_old_frames(good, tmp_path, monkeypat
     assert names == [f"{good.stem}_t000{t}.00.png" for t in (0, 2)]
     assert (frames / "manifest.csv").read_text(encoding="utf-8").startswith("pool,clip_id,session,t,path")
     assert sorted(p.name for p in tmp_path.iterdir()) == ["frames", "pools.json"]
+
+
+# 3. reversed --stretched span
+
+def test_reversed_stretched_span_is_an_error():
+    import argparse
+    log_events = script("log_events")
+    with pytest.raises(argparse.ArgumentTypeError, match="1714-1106.*end is before the start"):
+        log_events.span("1714-1106")
+    assert log_events.span("1106-1714") == (1106.0, 1714.0)
+    assert log_events.span("5-5") == (5.0, 5.0)
+
+
+def test_reversed_stretched_span_stops_the_command_line(monkeypatch, capsys):
+    log_events = script("log_events")
+    monkeypatch.setattr(sys, "argv", ["log_events.py", "--stretched", "1714-1106", "--clips", "none.mp4"])
+    with pytest.raises(SystemExit) as e:
+        log_events.main()
+    assert e.value.code == 2
+    assert "end is before the start" in capsys.readouterr().err

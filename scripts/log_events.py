@@ -29,8 +29,10 @@ def clip_paths(items: list[Path], pattern: str) -> list[Path]:
 
 
 def span(text: str) -> tuple[float, float]:
-    start, end = text.split("-")
-    return float(start), float(end)
+    start, end = (float(x) for x in text.split("-"))
+    if end < start:
+        raise argparse.ArgumentTypeError(f"{text}: the end is before the start")
+    return start, end
 
 
 def clip_events(model, clip: Path, step: float, conf: float, imgsz: int, stretched=()) -> list[dict] | None:
