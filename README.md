@@ -9,8 +9,8 @@ This was my solo final project for ECEN 4433 at Oklahoma State, fall 2026.
 One Ultralytics YOLO26n model finds every piece of each row in Valorant's top-right kill feed:
 agent portraits, weapon and ability icons, the headshot and wallbang icons, the kill-streak
 numeral, the yellow "me" highlight and the revive icon. A small Python layer then turns those
-boxes into time-stamped events (who killed who, with what, headshot or not, multikills, revives,
-team kills) across the frames of a clip.
+boxes into time-stamped events (who killed who, with what, headshot or not, assists, multikills,
+revives, team kills) across the frames of a clip.
 
 ![Demo on a held-out test frame](docs/figures/demo.png)
 
@@ -33,7 +33,7 @@ python -m venv .venv
 pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 pip install -e .
-pytest                             # 54 tests: boxes, label format, clip-split leaks, Roboflow import, events, assists
+pytest                             # about 180 tests; 3 skip without the dataset
 ```
 
 Download the trained weights,
@@ -71,7 +71,7 @@ python scripts/log_events.py --csv runs/events.csv --min-multikill 3
 ```
 
 Filters: `--killer`, `--victim`, `--icon`, `--killer-team`, `--kind`, `--headshot`, `--me` (my
-kills), `--min-multikill`. It samples one frame per second, about 5 s per 30-60 s clip on my CPU.
+kills), `--min-multikill`. It samples one frame per second, about 3-4 s per 30-70 s clip on my CPU.
 On the 5 event-test clips its output is identical to `eval_events.py`'s. With `--clips`, `-v` also
 logs each row dropped as a misread, and the row it was taken for, to stderr.
 
@@ -162,8 +162,9 @@ weapon/ability and headshot to be right.
 Run A calls all three revives kills, since it has no revive class. Runs A and B read Chamber's
 Headhunter as a Sheriff once; Run C gets it right. Run C adds one event that never happened:
 when the screen dims on death it reads one victim (Miks) as KAY/O, and the "changed" row counts
-as a new kill. The event logic now drops misreads like that one: with it, Run C scores 38 of 38 with
-nothing extra (the table is from before that change).
+as a new kill. The table is from before the event logic learned to drop misreads like that one. Re-run
+on the current code (December 30, 2026), Run C finds all 38 events with every field right and nothing
+extra. I made that fix after seeing this mistake, so it isn't a fresh test of it.
 
 ![Good and failure cases](docs/figures/examples_runC.png)
 
@@ -250,11 +251,12 @@ src/kfd/        render.py (generator wrapper -> image + boxes), classes.py (clas
                 YOLO label files), composite.py (rows onto real frames), frames.py (clip index, play
                 sessions, frame manifest, ffmpeg sampling, canonical crop), feed_activity.py
                 (empty-feed / team-colour test), events.py (detector call -> rows -> events),
-                model.py (safe loading of .pt weights)
+                assists.py (assist portraits matched to agent art), model.py (safe loading of .pt weights)
 scripts/        one script per pipeline step (see "How to reproduce")
 configs/        classes.txt (91 classes, fixed ids; `python -m kfd.classes` rewrites it)
 notebooks/      train_colab.ipynb (Runs A, B and C, plus evaluation, on Colab)
-tests/          box bounds, label format, clip-split leaks, Roboflow import, event logic, safe weight loading
+tests/          box bounds, label format, clip-split leaks, Roboflow import, broken clips, event logic,
+                assists, safe weight loading
 docs/figures/   the figures in this README
 third_party/    the kill-feed generator (modified copy), with CREDIT.md
 demo.py         one frame in -> annotated image + event list out
@@ -273,9 +275,9 @@ demo.py         one frame in -> annotated image + event list out
   one stroke apart, and often come out as III. Chamber's Headhunter looks almost identical to the
   Sheriff, and since Chamber can buy a Sheriff, knowing the killer doesn't settle it. The
   generator only has Sage's revive icon, so the other revive variants come from real labels only.
-- It works on clips, not matches. All my clips are 720p (1080p and 1440p should crop the same
-  way, but I haven't tested them), times are seconds into the clip with no round boundaries, and
-  `--me` only flags my kills, not my deaths.
+- It reads full matches as well as clips, but it doesn't know about rounds: times are seconds into the
+  video. Everything I scored was 720p (1080p and 1440p should crop the same way, but I haven't
+  measured them), and `--me` only flags my kills, not my deaths.
 
 ## Credits
 
