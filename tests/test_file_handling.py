@@ -59,7 +59,6 @@ def test_a_real_date_in_the_name_is_still_read(good):
 # 2. extract_frames.py must keep the old frames unless the new ones were made
 
 def pools_file(tmp_path, clips):
-    import json
     pools = tmp_path / "pools.json"
     pools.write_text(json.dumps({"pools": {"bg": [
         {"path": str(c), "duration": 4.0, "clip_id": c.stem, "session": "s1"} for c in clips]}}), encoding="utf-8")
@@ -133,7 +132,7 @@ def test_index_clips_names_the_clips_it_could_not_read(good, tmp_path, monkeypat
     script("index_clips").main()
     printed = capsys.readouterr().out
     assert f"skip (could not read): {bad}" in printed
-    assert str(clips / good.name) not in printed.split("indexed")[1]
+    assert f"skip (could not read): {clips / good.name}" not in printed
     assert "indexed 1 clips" in printed
     assert bad.stem not in out.read_text(encoding="utf-8")
 
