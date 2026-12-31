@@ -126,6 +126,19 @@ def test_frames_folder_has_the_same_access_as_any_new_folder(good, tmp_path, mon
     assert access(tmp_path / "frames") == access(tmp_path / "plain")
 
 
+def test_linked_out_folder_stays_a_link(good, tmp_path, monkeypatch):
+    frames, link = old_frames(tmp_path), tmp_path / "link"
+    if sys.platform == "win32":  # a symlink needs admin rights there, a junction doesn't
+        import _winapi
+        _winapi.CreateJunction(str(frames), str(link))
+    else:
+        link.symlink_to(frames, target_is_directory=True)
+    run_extract(monkeypatch, pools_file(tmp_path, [good]), link)
+    assert link.resolve() == frames.resolve()
+    assert sorted(p.name for p in (frames / "bg").iterdir()) == [f"{good.stem}_t000{t}.00.png" for t in (0, 2)]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["frames", "link", "pools.json"]
+
+
 # 3. reversed --stretched span
 
 def test_reversed_stretched_span_is_an_error():
