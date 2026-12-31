@@ -38,7 +38,8 @@ def feed_frames(path: str, width: int, height: int, step: float):
         crop = Image.fromarray(np.frombuffer(buf, np.uint8).reshape(h, w, 3)).resize((CANON_W, CANON_H), Image.BILINEAR)
         yield k * step, crop
         k += 1
-    proc.wait()
+    if proc.wait():
+        print(f"warning: ffmpeg failed (exit {proc.returncode}), frames may be missing: {path}", flush=True)
 
 
 def row_reason(r, low_conf: float) -> tuple[str | None, float]:

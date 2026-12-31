@@ -4,6 +4,7 @@
 """
 
 import argparse
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -18,6 +19,10 @@ def main() -> None:
     require_ffmpeg()
 
     infos = index_clips(args.clips)
+    indexed = {c.path for c in infos}
+    for clip in sorted(args.clips.glob("*.mp4")):
+        if str(clip) not in indexed:
+            print(f"skip (could not read): {clip}")
     write_index(infos, args.out)
     res = Counter(f"{c.width}x{c.height}" for c in infos)
     print(f"indexed {len(infos)} clips -> {args.out.resolve()}")
@@ -29,4 +34,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if sys.stdout:  # None under pythonw
+        sys.stdout.reconfigure(errors="backslashreplace")  # a clip name the console can't print must not stop the run
     main()
