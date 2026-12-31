@@ -99,6 +99,20 @@ def test_successful_extraction_replaces_the_old_frames(good, tmp_path, monkeypat
     assert sorted(p.name for p in tmp_path.iterdir()) == ["frames", "pools.json"]
 
 
+def test_old_frames_in_use_stay_and_nothing_is_left_behind(good, tmp_path, monkeypatch):
+    frames = old_frames(tmp_path)
+    with (frames / "manifest.csv").open(encoding="utf-8") as in_use:
+        if sys.platform != "win32":  # only Windows refuses to rename a folder with an open file in it
+            def refuse(self, target):
+                raise PermissionError(13, "Permission denied", str(self))
+            monkeypatch.setattr(Path, "rename", refuse)
+        with pytest.raises(SystemExit, match="old frames are unchanged.*[Cc]lose"):
+            run_extract(monkeypatch, pools_file(tmp_path, [good]), frames)
+        assert in_use.read() == "old manifest"
+    assert [p.name for p in (frames / "bg").iterdir()] == ["old_t0000.00.png"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["frames", "pools.json"]
+
+
 # 3. reversed --stretched span
 
 def test_reversed_stretched_span_is_an_error():

@@ -70,7 +70,12 @@ def main() -> None:
     if args.out.exists():
         backup = Path(tempfile.mkdtemp(dir=args.out.parent, prefix=f".{args.out.name}.old-"))
         backup.rmdir()
-        args.out.rename(backup)
+        try:
+            args.out.rename(backup)
+        except OSError as e:  # on Windows: a file in it is open
+            shutil.rmtree(staging, ignore_errors=True)
+            raise SystemExit(f"could not replace {args.out} ({e.strerror}); the old frames are unchanged. "
+                             "Close any program that is using that folder or a file in it, then run this again.")
     try:
         staging.rename(args.out)
     except BaseException:
