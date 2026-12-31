@@ -7,9 +7,9 @@ import argparse
 import csv
 import json
 import shutil
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from uuid import uuid4
 
 from kfd.frames import extract_every, require_ffmpeg
 
@@ -28,7 +28,10 @@ def main() -> None:
     # Write the new frames next to the old ones and only swap them in once every clip was read,
     # so a damaged clip or a crash leaves the old frames and manifest as they were.
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(dir=args.out.parent, prefix=f".{args.out.name}.new-"))
+    # not tempfile.mkdtemp: its folder is owner-only, and would stay so as --out
+    run_id = uuid4().hex[:8]
+    staging = args.out.with_name(f".{args.out.name}.new-{run_id}")
+    staging.mkdir()
     try:
         jobs = []
         for pool, items in pools.items():
@@ -68,8 +71,7 @@ def main() -> None:
 
     backup = None
     if args.out.exists():
-        backup = Path(tempfile.mkdtemp(dir=args.out.parent, prefix=f".{args.out.name}.old-"))
-        backup.rmdir()
+        backup = args.out.with_name(f".{args.out.name}.old-{run_id}")
         try:
             args.out.rename(backup)
         except OSError as e:  # on Windows: a file in it is open

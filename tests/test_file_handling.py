@@ -113,6 +113,19 @@ def test_old_frames_in_use_stay_and_nothing_is_left_behind(good, tmp_path, monke
     assert sorted(p.name for p in tmp_path.iterdir()) == ["frames", "pools.json"]
 
 
+def access(folder):
+    if sys.platform != "win32":
+        return folder.stat().st_mode
+    out = subprocess.run(["icacls", folder.name], cwd=folder.parent, capture_output=True, text=True, check=True).stdout
+    return out.replace(folder.name, "", 1).split()
+
+
+def test_frames_folder_has_the_same_access_as_any_new_folder(good, tmp_path, monkeypatch):
+    run_extract(monkeypatch, pools_file(tmp_path, [good]), tmp_path / "frames")
+    (tmp_path / "plain").mkdir()
+    assert access(tmp_path / "frames") == access(tmp_path / "plain")
+
+
 # 3. reversed --stretched span
 
 def test_reversed_stretched_span_is_an_error():
