@@ -8,6 +8,7 @@ import argparse
 import csv
 import logging
 import subprocess
+import sys
 from pathlib import Path
 
 from kfd import DEFAULT_WEIGHTS
@@ -146,4 +147,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if sys.stdout:  # None under pythonw
+        sys.stdout.reconfigure(errors="backslashreplace")  # a clip name the console can't print must not stop the run
     main()

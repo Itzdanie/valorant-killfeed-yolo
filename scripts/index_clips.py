@@ -4,6 +4,7 @@
 """
 
 import argparse
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -33,4 +34,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if sys.stdout:  # None under pythonw
+        sys.stdout.reconfigure(errors="backslashreplace")  # a clip name the console can't print must not stop the run
     main()

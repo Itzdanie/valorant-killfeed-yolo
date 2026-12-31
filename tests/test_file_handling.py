@@ -1,7 +1,9 @@
 """File-handling problems: odd clip names, lost frames, reversed --stretched spans, unreadable clips."""
 
 import importlib.util
+import io
 import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +18,16 @@ def script(name):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def run_on_cp1252_console(monkeypatch, name, *args) -> str:
+    """Run a script as its own program, on a console that can't print every character; return what it printed."""
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "argv", [f"{name}.py", *map(str, args)])
+    runpy.run_path(str(Path(__file__).parents[1] / "scripts" / f"{name}.py"), run_name="__main__")
+    out.flush()
+    return out.buffer.getvalue().decode("cp1252")
 
 
 def ffmpeg(*args) -> None:
@@ -124,6 +136,26 @@ def test_index_clips_names_the_clips_it_could_not_read(good, tmp_path, monkeypat
     assert str(clips / good.name) not in printed.split("indexed")[1]
     assert "indexed 1 clips" in printed
     assert bad.stem not in out.read_text(encoding="utf-8")
+
+
+def test_index_is_written_when_a_skipped_name_cannot_be_printed(good, tmp_path, monkeypatch):
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    (clips / good.name).write_bytes(good.read_bytes())
+    (clips / "\u52dd\u5229.mp4").write_bytes(b"not a video")
+    out = tmp_path / "index.csv"
+    printed = run_on_cp1252_console(monkeypatch, "index_clips", "--clips", clips, "--out", out)
+    assert "\\u52dd\\u5229.mp4" in printed and "indexed 1 clips" in printed
+    assert good.stem in out.read_text(encoding="utf-8")
+
+
+def test_log_events_filter_prints_every_match_when_a_name_cannot_be_printed(tmp_path, monkeypatch):
+    events = tmp_path / "events.csv"
+    events.write_text("clip,time,killer,killer_team,victim,icon,headshot,wallbang,multikill\n"
+                      "\u52dd\u5229,0:01,sage,ally,raze,vandal,0,0,1\n"
+                      "second,0:02,sage,ally,jett,vandal,0,0,1\n", encoding="utf-8")
+    printed = run_on_cp1252_console(monkeypatch, "log_events", "--csv", events, "--killer", "sage")
+    assert "\\u52dd\\u5229 @ 0:01" in printed and "second @ 0:02" in printed
 
 
 # 5. mine_rare.py must report a failed ffmpeg
