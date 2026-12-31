@@ -28,6 +28,8 @@ def main() -> None:
     # Write the new frames next to the old ones and only swap them in once every clip was read,
     # so a damaged clip or a crash leaves the old frames and manifest as they were.
     args.out = args.out.resolve()  # if it's a link, replace the folder it points to, not the link
+    if args.out.exists() and not args.out.is_dir():
+        raise SystemExit(f"--out {args.out} is a file, not a folder")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     # not tempfile.mkdtemp: its folder is owner-only, and would stay so as --out
     run_id = uuid4().hex[:8]

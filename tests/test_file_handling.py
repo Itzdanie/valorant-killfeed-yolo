@@ -139,6 +139,29 @@ def test_linked_out_folder_stays_a_link(good, tmp_path, monkeypatch):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["frames", "link", "pools.json"]
 
 
+def test_old_frames_come_back_when_the_new_ones_cannot_be_moved_in(good, tmp_path, monkeypatch):
+    frames, rename = old_frames(tmp_path), Path.rename
+
+    def fail_for_new(self, target):
+        if ".new-" in self.name:
+            raise PermissionError(13, "Permission denied", str(self))
+        return rename(self, target)
+    monkeypatch.setattr(Path, "rename", fail_for_new)
+    with pytest.raises(PermissionError):
+        run_extract(monkeypatch, pools_file(tmp_path, [good]), frames)
+    assert (frames / "manifest.csv").read_text(encoding="utf-8") == "old manifest"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["frames", "pools.json"]
+
+
+def test_out_that_is_a_file_is_refused_and_left_alone(good, tmp_path, monkeypatch):
+    notes = tmp_path / "notes.txt"
+    notes.write_text("keep me", encoding="utf-8")
+    with pytest.raises(SystemExit, match="not a folder"):
+        run_extract(monkeypatch, pools_file(tmp_path, [good]), notes)
+    assert notes.read_text(encoding="utf-8") == "keep me"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["notes.txt", "pools.json"]
+
+
 # 3. reversed --stretched span
 
 def test_reversed_stretched_span_is_an_error():
